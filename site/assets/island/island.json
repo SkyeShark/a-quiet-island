@@ -1,30 +1,32 @@
 {
  "what": "the island's ground from the eidoverse terrain tool, packed for the page",
  "frame": "metres, y up, the sea at rest y = 0, x east, z south; rasters north up (row 0 the smallest z), column 0 the smallest x; u = (x - x0) / side, v = (z - z0) / side",
- "x0": -99.75,
- "z0": -94.6875,
+ "x0": -102.5625,
+ "z0": -93.9375,
  "side": 192.0,
  "height": {
   "file": "height.png",
   "size": 1024,
   "cell": 0.1875,
-  "lo": -22.927263259887695,
-  "hi": 14.734905242919922,
+  "lo": -23.04450225830078,
+  "hi": 13.022653579711914,
   "encoding": "16 bit grey, y = lo + v / 65535 (hi - lo); 2 x 2 block means of the tool's cells"
  },
  "bounds": {
   "x": [
-   -44.859375,
-   44.765625
+   -48.890625,
+   48.890625
   ],
   "z": [
-   -55.546875,
-   55.546875
+   -52.171875,
+   52.078125
   ],
-  "y_max": 14.740367889404297
+  "y_max": 13.039608001708984
  },
  "mesh": {
-  "spacing": 0.375,
+  "spacing": 0.1875,
+  "spacing_deep": 0.375,
+  "fine_above": -1.5,
   "cut": -16.0
  },
  "ground": {
@@ -75,7 +77,13 @@
     "mean_roughness": 0.848109245300293,
     "mean_ao": 0.9637359380722046,
     "height_mean": 0.6384194296657778,
-    "height_std": 0.1310379745529715
+    "height_std": 0.1310379745529715,
+    "normal_variance": 0.036126,
+    "normal_variance_mips": [
+     -0.5,
+     8.0
+    ],
+    "scan_size": 2048
    },
    {
     "layer": "soil",
@@ -95,13 +103,19 @@
     "mean_roughness": 0.6691616773605347,
     "mean_ao": 0.8139480948448181,
     "height_mean": 0.5653725618815455,
-    "height_std": 0.09524711634519123
+    "height_std": 0.09524711634519123,
+    "normal_variance": 0.182506,
+    "normal_variance_mips": [
+     -0.8,
+     3.7
+    ],
+    "scan_size": 2048
    },
    {
     "layer": "heath",
     "set": "Ground037",
     "tile_m": 3.0,
-    "colour": "#5d6238",
+    "colour": "#5f5f3a",
     "projection": "planar",
     "contrast": 1.0,
     "normal": 1.0,
@@ -115,7 +129,13 @@
     "mean_roughness": 0.4627818167209625,
     "mean_ao": 0.9716328382492065,
     "height_mean": 0.525718159918604,
-    "height_std": 0.052899105175795214
+    "height_std": 0.052899105175795214,
+    "normal_variance": 0.230637,
+    "normal_variance_mips": [
+     -0.5,
+     2.8
+    ],
+    "scan_size": 2048
    },
    {
     "layer": "cliff",
@@ -135,7 +155,13 @@
     "mean_roughness": 0.8182675838470459,
     "mean_ao": 0.9151256084442139,
     "height_mean": 0.5750579459009183,
-    "height_std": 0.1269564421021635
+    "height_std": 0.1269564421021635,
+    "normal_variance": 0.103395,
+    "normal_variance_mips": [
+     -1.1,
+     9.0
+    ],
+    "scan_size": 2048
    },
    {
     "layer": "shingle",
@@ -155,7 +181,13 @@
     "mean_roughness": 0.4723655879497528,
     "mean_ao": 0.747392475605011,
     "height_mean": 0.44324991619788356,
-    "height_std": 0.14581706723137805
+    "height_std": 0.14581706723137805,
+    "normal_variance": 0.37622,
+    "normal_variance_mips": [
+     -0.5,
+     6.1
+    ],
+    "scan_size": 2048
    },
    {
     "layer": "wrack",
@@ -175,15 +207,21 @@
     "mean_roughness": 0.8477189540863037,
     "mean_ao": 1.0,
     "height_mean": 0.5099663792399981,
-    "height_std": 0.17614295885587575
+    "height_std": 0.17614295885587575,
+    "normal_variance": 0.145809,
+    "normal_variance_mips": [
+     -1.4,
+     9.0
+    ],
+    "scan_size": 2048
    }
   ],
   "detile": "hex"
  },
  "palette": {
-  "tone": "0.08*crest + 0.06*crest_fine + 0.08*crease - 0.3*smoothstep(0.62, 0.35, cavity)",
+  "tone": "0.1*crest_fine + 0.08*crease - 0.34*smoothstep(0.66, 0.4, cavity)",
   "damp": 0.5,
-  "damp_where": "max(smoothstep(1.1, 0.25, height - 23), 0.7*smoothstep(0.78, 0.97, wetness)*smoothstep(4.5, 2.5, height - 23)*(1 - smoothstep(0.25, 0.6, deposit)))"
+  "damp_where": "max(smoothstep(1.1, 0.25, height - 23), 0.7*smoothstep(0.78, 0.97, wetness)*smoothstep(4.5, 2.5, height - 23)*(1 - smoothstep(0.25, 0.6, sand)))"
  },
  "masks": {
   "tree_root": "masks/tree_root.png",
@@ -195,308 +233,308 @@
   {
    "id": 0,
    "centre": [
-    -31.218,
-    0.835,
-    -5.286
+    -21.474,
+    3.084,
+    20.745
    ],
-   "water_level_y": 0.835,
-   "area_m2": 8.1,
-   "depth_max_m": 0.395,
-   "volume_m3": 1.157,
+   "water_level_y": 3.084,
+   "area_m2": 9.51,
+   "depth_max_m": 0.945,
+   "volume_m3": 2.994,
    "bounds_page": {
     "x": [
-     -32.719,
-     -30.094
+     -23.719,
+     -17.344
     ],
     "z": [
-     -7.875,
-     -2.719
+     19.125,
+     22.406
     ]
    }
   },
   {
    "id": 1,
    "centre": [
-    6.054,
-    1.498,
-    46.296
+    12.264,
+    2.28,
+    -26.694
    ],
-   "water_level_y": 1.498,
-   "area_m2": 12.41,
-   "depth_max_m": 0.335,
-   "volume_m3": 1.065,
+   "water_level_y": 2.28,
+   "area_m2": 6.92,
+   "depth_max_m": 0.974,
+   "volume_m3": 2.284,
    "bounds_page": {
     "x": [
-     3.938,
-     8.625
+     10.312,
+     15.375
     ],
     "z": [
-     43.5,
-     49.125
+     -28.031,
+     -24.844
     ]
    }
   },
   {
    "id": 2,
    "centre": [
-    31.11,
-    0.569,
-    -0.844
+    -19.254,
+    2.549,
+    31.237
    ],
-   "water_level_y": 0.569,
-   "area_m2": 6.45,
-   "depth_max_m": 0.522,
-   "volume_m3": 0.907,
+   "water_level_y": 2.549,
+   "area_m2": 7.14,
+   "depth_max_m": 0.73,
+   "volume_m3": 2.252,
    "bounds_page": {
     "x": [
-     25.594,
-     36.188
+     -21.375,
+     -16.5
     ],
     "z": [
-     -2.438,
-     1.969
+     29.25,
+     33.0
     ]
    }
   },
   {
    "id": 3,
    "centre": [
-    14.088,
-    1.308,
-    -39.917
+    18.003,
+    2.184,
+    -23.656
    ],
-   "water_level_y": 1.308,
-   "area_m2": 2.61,
-   "depth_max_m": 0.403,
-   "volume_m3": 0.427,
+   "water_level_y": 2.184,
+   "area_m2": 9.26,
+   "depth_max_m": 0.654,
+   "volume_m3": 1.731,
    "bounds_page": {
     "x": [
-     11.625,
-     16.406
+     13.5,
+     25.031
     ],
     "z": [
-     -40.688,
-     -39.469
+     -25.219,
+     -21.844
     ]
    }
   },
   {
    "id": 4,
    "centre": [
-    -17.24,
-    1.661,
-    41.98
+    -16.403,
+    2.183,
+    25.923
    ],
-   "water_level_y": 1.661,
-   "area_m2": 3.86,
-   "depth_max_m": 0.292,
-   "volume_m3": 0.417,
+   "water_level_y": 2.183,
+   "area_m2": 6.21,
+   "depth_max_m": 0.616,
+   "volume_m3": 1.424,
    "bounds_page": {
     "x": [
-     -20.156,
+     -18.75,
      -14.062
     ],
     "z": [
-     40.406,
-     42.656
+     24.0,
+     27.375
     ]
    }
   },
   {
    "id": 5,
    "centre": [
-    -25.148,
-    0.623,
-    30.373
+    7.71,
+    3.331,
+    -25.222
    ],
-   "water_level_y": 0.623,
-   "area_m2": 2.32,
-   "depth_max_m": 0.54,
-   "volume_m3": 0.404,
+   "water_level_y": 3.331,
+   "area_m2": 4.79,
+   "depth_max_m": 0.638,
+   "volume_m3": 1.37,
    "bounds_page": {
     "x": [
-     -27.562,
-     -22.875
+     6.375,
+     9.0
     ],
     "z": [
-     29.438,
-     32.906
+     -28.125,
+     -22.031
     ]
    }
   },
   {
    "id": 6,
    "centre": [
-    21.541,
-    2.523,
-    31.437
+    -11.616,
+    2.134,
+    27.547
    ],
-   "water_level_y": 2.523,
-   "area_m2": 1.52,
-   "depth_max_m": 0.413,
-   "volume_m3": 0.257,
+   "water_level_y": 2.134,
+   "area_m2": 5.82,
+   "depth_max_m": 0.427,
+   "volume_m3": 0.969,
    "bounds_page": {
     "x": [
-     20.906,
-     22.125
+     -13.406,
+     -8.719
     ],
     "z": [
-     30.094,
-     33.0
+     25.219,
+     31.125
     ]
    }
   },
   {
    "id": 7,
    "centre": [
-    -24.106,
-    1.782,
-    -38.051
+    17.308,
+    2.763,
+    -17.596
    ],
-   "water_level_y": 1.782,
-   "area_m2": 2.0,
-   "depth_max_m": 0.275,
-   "volume_m3": 0.241,
+   "water_level_y": 2.763,
+   "area_m2": 3.41,
+   "depth_max_m": 0.682,
+   "volume_m3": 0.904,
    "bounds_page": {
     "x": [
-     -26.25,
-     -22.219
+     16.312,
+     18.281
     ],
     "z": [
-     -39.562,
-     -37.125
+     -18.75,
+     -16.406
     ]
    }
   },
   {
    "id": 8,
    "centre": [
-    -30.917,
-    0.805,
-    -1.359
+    -8.306,
+    3.709,
+    -39.986
    ],
-   "water_level_y": 0.805,
-   "area_m2": 1.72,
-   "depth_max_m": 0.288,
-   "volume_m3": 0.211,
+   "water_level_y": 3.709,
+   "area_m2": 1.45,
+   "depth_max_m": 1.051,
+   "volume_m3": 0.778,
    "bounds_page": {
     "x": [
-     -31.875,
-     -29.812
+     -9.469,
+     -7.031
     ],
     "z": [
-     -2.344,
-     -0.094
+     -40.969,
+     -39.094
     ]
    }
   },
   {
    "id": 9,
    "centre": [
-    -26.031,
-    1.641,
-    -39.121
+    -3.671,
+    1.373,
+    43.454
    ],
-   "water_level_y": 1.641,
-   "area_m2": 1.71,
-   "depth_max_m": 0.289,
-   "volume_m3": 0.187,
+   "water_level_y": 1.373,
+   "area_m2": 4.32,
+   "depth_max_m": 0.408,
+   "volume_m3": 0.733,
    "bounds_page": {
     "x": [
-     -27.656,
-     -23.812
+     -4.594,
+     -2.719
     ],
     "z": [
-     -40.312,
-     -37.5
+     40.875,
+     46.406
     ]
    }
   },
   {
    "id": 10,
    "centre": [
-    16.836,
-    1.131,
-    -33.4
+    -9.601,
+    1.294,
+    -41.311
    ],
-   "water_level_y": 1.131,
-   "area_m2": 1.88,
-   "depth_max_m": 0.176,
-   "volume_m3": 0.154,
+   "water_level_y": 1.294,
+   "area_m2": 2.07,
+   "depth_max_m": 0.541,
+   "volume_m3": 0.459,
    "bounds_page": {
     "x": [
-     16.219,
-     17.438
+     -10.406,
+     -8.344
     ],
     "z": [
-     -34.5,
-     -32.25
+     -42.562,
+     -40.312
     ]
    }
   },
   {
    "id": 11,
    "centre": [
-    13.913,
-    0.571,
-    -17.612
+    -2.828,
+    2.846,
+    -45.386
    ],
-   "water_level_y": 0.571,
-   "area_m2": 1.08,
-   "depth_max_m": 0.368,
-   "volume_m3": 0.151,
+   "water_level_y": 2.846,
+   "area_m2": 2.18,
+   "depth_max_m": 0.328,
+   "volume_m3": 0.31,
    "bounds_page": {
     "x": [
-     12.562,
-     15.281
+     -4.312,
+     -1.875
     ],
     "z": [
-     -18.375,
-     -17.062
+     -46.5,
+     -43.969
     ]
    }
   },
   {
    "id": 12,
    "centre": [
-    22.322,
-    2.458,
-    33.985
+    -17.371,
+    2.655,
+    34.806
    ],
-   "water_level_y": 2.458,
-   "area_m2": 0.86,
-   "depth_max_m": 0.453,
-   "volume_m3": 0.121,
+   "water_level_y": 2.655,
+   "area_m2": 3.09,
+   "depth_max_m": 0.163,
+   "volume_m3": 0.25,
    "bounds_page": {
     "x": [
-     21.094,
-     23.625
+     -18.094,
+     -16.5
     ],
     "z": [
-     33.469,
-     34.688
+     33.375,
+     36.094
     ]
    }
   },
   {
    "id": 13,
    "centre": [
-    -32.765,
-    0.842,
-    -1.818
+    -7.883,
+    1.971,
+    32.313
    ],
-   "water_level_y": 0.842,
-   "area_m2": 0.91,
-   "depth_max_m": 0.312,
-   "volume_m3": 0.107,
+   "water_level_y": 1.971,
+   "area_m2": 0.95,
+   "depth_max_m": 0.393,
+   "volume_m3": 0.152,
    "bounds_page": {
     "x": [
-     -34.125,
-     -31.781
+     -8.531,
+     -7.031
     ],
     "z": [
-     -2.344,
-     -1.406
+     31.875,
+     32.906
     ]
    }
   }
@@ -504,7 +542,7 @@
  "boulders": "boulders/boulders.json",
  "source": {
   "tool": "the eidoverse Blender edition's terrain tool (make_terrain)",
-  "seed": 5,
+  "seed": 11,
   "cells": 2048,
   "cell_m": 0.09375
  }

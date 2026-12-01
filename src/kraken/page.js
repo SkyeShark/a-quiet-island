@@ -5,7 +5,7 @@
 //   ?wake= ?rise= ?flush= ?lift=    each 0..1, over what ?pose sets       ?eye=0..1  the lids, held (else they follow wake)
 //   ?tint=r,g,b           the skin's tint as multipliers, held (else it follows flush)
 //   ?display=dark:1,spots:0.5       the skin's display keys, straight
-//   ?reach=x,y,z          a point the raised arms lean to       ?look=x,y,z  a point the eyes hold
+//   ?reach=x,y,z          a point on the sea one raised arm reaches for       ?look=x,y,z  a point the eyes hold
 //   ?night=1              the skin's photophores are told it is dark (they glow only then)
 //   ?glb=<path>           another creature file than the default (a path in the engine's tree)
 //   ?tone=agx|neutral     another tone curve than the world's, on this page only

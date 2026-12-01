@@ -7,6 +7,9 @@
 //   - each layer's scan as the tool applies it: (contrast x scan / mean + 1 - contrast) x the base colour, times half
 //     the scan's own occlusion over its mean; roughness as the scan's over its mean; the scan's normal over the base
 //     normal at the layer's strength
+//   - the roughness takes back what a scan's normal map loses as its mipmaps average it flat (the tool's specular
+//     anti-aliasing): alpha^2 + the slope variance lost at the pixel's footprint, so distant heath and wet rock
+//     stay matte instead of mirroring the sky
 //   - the two layers that weigh most at a point, height-blended by the scans' own heights (as the tool blends)
 //   - on gentle ground three reads on a triangle lattice, each turned and offset (hex tiling); on faces steeper than
 //     37 to 47 degrees the rock and cliff scans are read in eight fixed frames tilted to a 65 degree dip, chosen by the
@@ -18,47 +21,69 @@ import { THREE } from '../world.js';
 
 const {
   Fn, If, Loop, float, int, vec2, vec3, vec4, uniformArray, texture, positionLocal, select, mix, smoothstep, clamp,
-  max, min, floor, fract, sqrt, dot, cross, normalize, pow, exp, sin, cos, atan, dFdx, dFdy, hash, time, struct,
+  max, min, floor, fract, sqrt, dot, cross, normalize, length, log2, pow, sin, cos, atan, dFdx, dFdy, hash, time, struct,
   mx_fractal_noise_float, mx_noise_float, transformNormalToView,
 } = THREE;
 
-// ---- the mesh: vertices at the 2 x 2 block means of the heightfield (0.375 m apart), quads wholly under `cut` left out
-export function groundGeometry(heights, n, { x0, z0, side }, { cut = -16 } = {}) {
-  const m = n / 2, cell = side / n, step = 2 * cell;
-  const hv = new Float32Array(m * m);
-  for (let l = 0; l < m; l++) for (let k = 0; k < m; k++) {
-    const i = 2 * k, j = 2 * l;
-    hv[l * m + k] = 0.25 * (heights[j * n + i] + heights[j * n + i + 1] + heights[(j + 1) * n + i] + heights[(j + 1) * n + i + 1]);
+// ---- the mesh: one vertex per texel of the heightfield where the ground stands above `fineAbove` (the land and the
+// shore: every crack and ledge the raster holds), every second texel below it (the drowned skirt), and nothing where
+// the ground lies wholly under `cut`. The raster is walked in steps of 2 x 2 texels; a step is drawn as four quads or
+// as one. Where a fine step meets a coarse one (under the water), the fine side's vertex in the middle of the shared
+// edge takes the mean of the edge's ends, so the two sides close.
+export function groundGeometry(heights, n, { x0, z0, side }, { cut = -16, fineAbove = -1.5 } = {}) {
+  const cell = side / n, K = (n - 1) >> 1;                  // K x K steps; step (k, l) spans texels 2k..2k+2, 2l..2l+2
+  const hv = Float32Array.from(heights);
+  const top = new Float32Array(K * K);
+  for (let l = 0; l < K; l++) for (let k = 0; k < K; k++) {
+    let t = -Infinity;
+    for (let b = 0; b <= 2; b++) for (let a = 0; a <= 2; a++) t = Math.max(t, heights[(2 * l + b) * n + 2 * k + a]);
+    top[l * K + k] = t;
   }
-  // which vertices a kept quad uses
-  const used = new Int32Array(m * m).fill(-1);
-  const keep = (k, l) => hv[l * m + k] >= cut || hv[l * m + k + 1] >= cut || hv[(l + 1) * m + k] >= cut || hv[(l + 1) * m + k + 1] >= cut;
+  const kept = (k, l) => k >= 0 && l >= 0 && k < K && l < K && top[l * K + k] >= cut;
+  const fine = (k, l) => kept(k, l) && top[l * K + k] > fineAbove;
+  // close the fine side onto its coarse neighbours
+  for (let l = 0; l < K; l++) for (let k = 0; k < K; k++) {
+    if (!fine(k, l)) continue;
+    const i = 2 * k, j = 2 * l, mid = (a, b, c) => { hv[b] = 0.5 * (hv[a] + hv[c]); };
+    if (kept(k - 1, l) && !fine(k - 1, l)) mid(j * n + i, (j + 1) * n + i, (j + 2) * n + i);
+    if (kept(k + 1, l) && !fine(k + 1, l)) mid(j * n + i + 2, (j + 1) * n + i + 2, (j + 2) * n + i + 2);
+    if (kept(k, l - 1) && !fine(k, l - 1)) mid(j * n + i, j * n + i + 1, j * n + i + 2);
+    if (kept(k, l + 1) && !fine(k, l + 1)) mid((j + 2) * n + i, (j + 2) * n + i + 1, (j + 2) * n + i + 2);
+  }
+  // the vertices the drawn quads use, and the quads' count
+  const used = new Int32Array(n * n).fill(-1);
   let nv = 0, nq = 0;
-  for (let l = 0; l < m - 1; l++) for (let k = 0; k < m - 1; k++) if (keep(k, l)) {
-    nq++;
-    for (const [a, b] of [[k, l], [k + 1, l], [k, l + 1], [k + 1, l + 1]]) if (used[b * m + a] < 0) used[b * m + a] = nv++;
+  const use = (i, j) => { if (used[j * n + i] < 0) used[j * n + i] = nv++; };
+  for (let l = 0; l < K; l++) for (let k = 0; k < K; k++) {
+    if (!kept(k, l)) continue;
+    const s = fine(k, l) ? 1 : 2;
+    nq += s === 1 ? 4 : 1;
+    for (let b = 0; b <= 2; b += s) for (let a = 0; a <= 2; a += s) use(2 * k + a, 2 * l + b);
   }
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3);
-  const at = (k, l) => hv[Math.min(m - 1, Math.max(0, l)) * m + Math.min(m - 1, Math.max(0, k))];
-  for (let l = 0; l < m; l++) for (let k = 0; k < m; k++) {
-    const v = used[l * m + k];
+  const at = (i, j) => hv[Math.min(n - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const v = used[j * n + i];
     if (v < 0) continue;
-    pos[v * 3] = x0 + (2 * k + 1) * cell; pos[v * 3 + 1] = hv[l * m + k]; pos[v * 3 + 2] = z0 + (2 * l + 1) * cell;
-    const gx = (at(k + 1, l) - at(k - 1, l)) / (2 * step), gz = (at(k, l + 1) - at(k, l - 1)) / (2 * step);
+    pos[v * 3] = x0 + (i + 0.5) * cell; pos[v * 3 + 1] = hv[j * n + i]; pos[v * 3 + 2] = z0 + (j + 0.5) * cell;
+    const gx = (at(i + 1, j) - at(i - 1, j)) / (2 * cell), gz = (at(i, j + 1) - at(i, j - 1)) / (2 * cell);
     const r = 1 / Math.hypot(gx, 1, gz);
     nor[v * 3] = -gx * r; nor[v * 3 + 1] = r; nor[v * 3 + 2] = -gz * r;
   }
   const idx = new Uint32Array(nq * 6);
   let q = 0;
-  for (let l = 0; l < m - 1; l++) for (let k = 0; k < m - 1; k++) if (keep(k, l)) {
-    const a = used[l * m + k], b = used[l * m + k + 1], c = used[(l + 1) * m + k], d = used[(l + 1) * m + k + 1];
+  const quad = (i, j, s) => {
+    const ha = hv[j * n + i], hb = hv[j * n + i + s], hc = hv[(j + s) * n + i], hd = hv[(j + s) * n + i + s];
+    const a = used[j * n + i], b = used[j * n + i + s], c = used[(j + s) * n + i], d = used[(j + s) * n + i + s];
     // the diagonal along the smaller height change, so ridges and clefts keep their line
-    if (Math.abs(hv[l * m + k] - hv[(l + 1) * m + k + 1]) <= Math.abs(hv[l * m + k + 1] - hv[(l + 1) * m + k])) {
-      idx.set([a, c, d, a, d, b], q);
-    } else {
-      idx.set([a, c, b, b, c, d], q);
-    }
+    if (Math.abs(ha - hd) <= Math.abs(hb - hc)) idx.set([a, c, d, a, d, b], q);
+    else idx.set([a, c, b, b, c, d], q);
     q += 6;
+  };
+  for (let l = 0; l < K; l++) for (let k = 0; k < K; k++) {
+    if (!kept(k, l)) continue;
+    if (fine(k, l)) for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) quad(2 * k + a, 2 * l + b, 1);
+    else quad(2 * k, 2 * l, 2);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -101,7 +126,8 @@ function hexRead(T, layer, q, dqx, dqy, tile, cell, sg, turn) {
     const nx = N.x.mul(2).sub(1), ny = N.y.mul(2).sub(1);
     // the scan's normal (x along +u, y toward the picture's top) back into the plane's frame: R^T (nx, -ny)
     const px = c.mul(nx).sub(sn.mul(ny)), py = sn.mul(nx).negate().sub(c.mul(ny));
-    const k2 = pow(max(w, 0), 5).mul(exp(A.w.sub(0.5).mul(10)));
+    // the tool's blend of the three reads: the lattice weight to the seventh power, times the read's own height
+    const k2 = pow(max(w, 0), 7).mul(A.w.mul(1.2).add(0.4));
     accA.addAssign(A.mul(k2)); accN.addAssign(N.mul(k2)); accT.addAssign(vec2(px, py.mul(sg)).mul(k2)); accW.addAssign(k2);
   });
   return { A: accA.div(accW), N: accN.div(accW), tilt: accT.div(accW) };
@@ -115,7 +141,8 @@ const GroundOut = struct({
 // ---- the material ---------------------------------------------------------------------------------------------------
 // T: { albedo (sRGB), normal (r: x, g: z), w1 (rock soil heath cliff), w2 (shingle wrack ao rough), detA (array:
 // sRGB albedo + height), detN (array: normal x, y, roughness, occlusion) }; info: island.json; shore: shore.js's.
-// debug (for looking at one part): 'base' the base maps alone, 'detail' the scans' colour ratio (grey 0.5 = 1),
+// debug (for looking at one part, unlit): 'albedo' the ground's whole colour, 'base' the base maps alone, 'detail'
+// the scans' colour ratio (grey 0.5 = 1),
 // 'normal' the shading normal, 'layers' the two layers read (red rock, green heath or soil, blue the rest), 'steep'
 // the share read in the sector frames, 'wet' the film (blue) and the streaming (red)
 export function groundMaterial(T, info, shore, { debug = null } = {}) {
@@ -126,6 +153,12 @@ export function groundMaterial(T, info, shore, { debug = null } = {}) {
   const LA = uniformArray(L.map((l) => new THREE.Vector4(l.tile_m, lattice(l.tile_m), l.contrast, l.normal)), 'vec4');
   const LB = uniformArray(L.map((l) => new THREE.Vector4(...l.mean_albedo_linear, l.mean_roughness)), 'vec4');
   const LC = uniformArray(L.map((l) => new THREE.Vector4(l.mean_ao, l.projection === 'box' ? 1 : 0, 0, 0)), 'vec4');
+  // per layer: the slope variance its scan's normal map holds at the layer's strength, and the footprints (log2 of
+  // metres) between which the scan's mipmaps lose it: its mip levels a..b plus log2 of the scan's texel
+  const LD = uniformArray(L.map((l) => {
+    const texel = Math.log2(l.tile_m / (l.scan_size || 2048)), [a, b] = l.normal_variance_mips || [0, 8];
+    return new THREE.Vector4((l.normal_variance || 0) * l.normal * l.normal, a + texel, b + texel, 0);
+  }), 'vec4');
   const SPEC = L.map((l) => (l.specular == null ? 1 : l.specular / 0.5));
   const WRACK = L.findIndex((l) => l.layer === 'wrack');
   const wrackC = new THREE.Color(L[WRACK].colour);
@@ -200,6 +233,11 @@ export function groundMaterial(T, info, shore, { debug = null } = {}) {
     };
     const R = ratio(A1, N1, la1, lb1, lc1).mul(k1).add(ratio(A2, N2, la2, lb2, lc2).mul(k2));
     const roughDetail = N1.z.div(lb1.w).mul(k1).add(N2.z.div(lb2.w).mul(k2));
+    // the slope variance the two scans' normal maps have lost at this pixel's footprint on the ground (the side of a
+    // square of the pixel's area on the surface, metres)
+    const footprint = log2(max(sqrt(length(cross(dpx, dpy))), 1e-4));
+    const lost = (ld) => ld.x.mul(smoothstep(ld.y, ld.z, footprint));
+    const varianceLost = lost(LD.element(i1)).mul(k1).add(lost(LD.element(i2)).mul(k2));
     const tilt = T1.mul(la1.w).mul(k1).add(T2.mul(la2.w).mul(k2));
 
     // ---- the skirt: below the old waterline the tool's wrack layer (one dark weed colour) becomes the shallows' rock:
@@ -256,7 +294,10 @@ export function groundMaterial(T, info, shore, { debug = null } = {}) {
     else if (debug === 'layers') color = vec3(w[0].add(w[3]), w[1].add(w[2]), w[4].add(w[5]));
     else if (debug === 'steep') color = vec3(slopeSteep.mul(LC.element(i1).y), 0, 0);
     else if (debug === 'wet') color = vec3(emerged, rivulet, film).mul(0.5);
-    const rough = clamp(roughBase.mul(roughDetail).mul(float(1).sub(wet.mul(0.45))).mul(float(1).sub(weedGloss.mul(0.4))), 0.08, 1);
+    // (roughness^4 + the variance lost)^(1/4), then the water's own gloss
+    const roughDry = roughBase.mul(roughDetail).toVar();
+    const roughFar = sqrt(sqrt(roughDry.mul(roughDry).mul(roughDry).mul(roughDry).add(varianceLost)));
+    const rough = clamp(roughFar.mul(float(1).sub(wet.mul(0.45))).mul(float(1).sub(weedGloss.mul(0.4))), 0.08, 1);
     const spec = w.reduce((acc, x, k) => acc.add(x.mul(SPEC[k])), float(0));
     // the shading normal: the scans' tilt laid in the plane of the base normal; running water adds its own ripple
     const t = tilt.sub(Nb.mul(dot(Nb, tilt)));

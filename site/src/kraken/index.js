@@ -22,7 +22,7 @@
 //   eyes       { L, R: { socket, bone, centre(out), axis(out), radius }, look(point | null), open (1 .. 0 shut) }
 //   iris       the eye under its cornea (look.js makeIris): its uniforms (U.pupil ...)
 //   rock       the head skin's rock asleep (look.js makeRock), or null when the island's files could not be read
-//   lights     the photophores and the night's gloss (look.js makeLights)
+//   lights     the photophores, the night's gloss and the moon's sheen on the wet skin (look.js makeLights)
 //   transmit   a uniform: the share of the runtime's light through thin skin kept at this size (0 .. 1)
 //   head       the head's rise (head.js): { rise (metres at full lift), share, set(k) }
 //   measures   the animal's sizes and places in metres, and `back`: the head and mantle as heights over a grid
@@ -39,20 +39,27 @@
 //              arms         [0..1 per arm] holds each standing arm's progress (for checks); null lets them run again
 //              flush 0..1   the skin from the island's wet waterline rock to its own colour: the colour runs out from
 //                           the eyes through the rock (passing clouds on the way)
-//              reach        a point on the sea, or null. The standing arm nearest to it reaches for it (the next one
-//                           too, less), the others lean a little, the eyes follow; on null they ease back
+//              reach        a point on the sea, or null. One standing arm, the one with the shortest way to it round
+//                           the island, lays itself out low over the water toward it, its back up, and curls its end
+//                           round the point, feeling the surface; it follows the point as it moves; the others lean a
+//                           little and the eyes follow. On null it lets go, end first, and is drawn back up to its stand
 //              eye 0..1     the lids held at that opening (null: they follow wake again)
 //              look         a point the eyes hold instead of the reach point, or null
 //              display      { key: 0..1 } straight to the skin's display keys, over what flush sets; the keys given
 //                           stay held (null: all of them follow flush again)
 //              tint         [r, g, b] multipliers on the skin's colour, held (null: it follows flush again)
 //              bind         true holds the arms in the creature file's own bind pose (a check)
-//   stir(kind)              a movement in its sleep (stir.js): 'tip' an arm's end breaks the sea for a few seconds, off
-//                           the shore on the camera's side; 'shift' the body heaves and settles (the island with it);
-//                           'glow' a slow wave over the photophores (at night). Returns its length in seconds, or null
-//                           when one is running or it cannot be made. Waking ends it
+//   stir(kind)              a movement in its sleep (stir.js): 'tip' an arm's curled end comes up out of the sea for a
+//                           few seconds, off the shore on the camera's side (at night with its lights lit); 'shift' the
+//                           body heaves and settles (the island with it); 'glow' a slow wave over the photophores (at
+//                           night). Returns its length in seconds, or null when one is running or it cannot start (a
+//                           tip's poses are made over the next frames: where no sleeping arm reaches, it ends unseen).
+//                           Waking ends it
+//   arms       the arm chains (arms.js readArms): each { bones, radius[] (the flesh radius at each joint as modelled,
+//              creature units), size[] (each joint's size now against that: under 1 where an end is drawn in fine) ... }
 //   setShore(island)        the keep-out from the island's own ground: { heightAt(x, z) in its frame, at: [x, z] its
 //                           middle in the world } (null: the ellipse of poses.js ISLAND again)
+//   reaching()              which arm reaches and how far along it is ({ at, w[], lead, T, short }), or null
 //   armJoints(j)            where arm j's joints are in the world, as it is posed now
 //   breaks(out)             where the arms cross the sea now: [{ arm, x, z, radius }] (for the sea's rings and foam)
 //   backNow(out)            the head and mantle's top heights as they are now, in the mount's frame: measures.back's
@@ -69,7 +76,8 @@
 // ({ up: [rise at which the 1st .. 4th standing arm starts up], down: [.. starts under], upSeconds, downSeconds,
 // under: the share of an arm's rise spent gathering under the sea }), bow (head.js bowField's options: where the head's
 // rise begins), island (poses.js ISLAND's form: the keep-out while no shore is given), shore ({ heightAt, at }: as
-// setShore), leanMax (degrees the arms that do not reach lean toward the point), transmit, glowScale, glowRate,
+// setShore), leanMax (degrees the arms that do not reach lean toward the point), reachTimes ({ in, out: seconds an arm
+// takes to lay itself out and to come back; follow: how closely the point is followed, 1 / seconds }), transmit, glowScale, glowRate,
 // glowColor (the photophores at night), backCell (the height grid's cell, metres), cloudW (the passing clouds' pace),
 // parent (where the group goes; the world's scene when absent).
 //
@@ -169,7 +177,17 @@ export async function makeKraken(world, opts = {}) {
 
   // ---- poses
   const island = opts.island ?? ISLAND;
-  const poses = buildPoses(arms, frames, island);
+  // (some hundreds of paths: the page may be drawing already, so its frames get a turn every few milliseconds of it)
+  const poseStart = performance.now();
+  let turn = poseStart, longest = 0;
+  const poses = await buildPoses(arms, frames, island, async () => {
+    const now = performance.now();
+    if (now - turn < 6) return;
+    longest = Math.max(longest, now - turn);
+    await new Promise((done) => setTimeout(done, 0));
+    turn = performance.now();
+  });
+  measures.built = { posesMs: Math.round(performance.now() - poseStart), longestStretchMs: Math.round(Math.max(longest, performance.now() - turn)) };
   const setShore = (s) => {
     poses.setKeep(s?.heightAt ? keepOutShore(s.heightAt, s.at ?? island.middle, s.keep) : null);
     measures.keepOut = poses.keep.kind;
@@ -177,8 +195,9 @@ export async function makeKraken(world, opts = {}) {
   const bind = arms.map(bindPose);
   const bodyBone = oct.bones.get('body');
   const groupQ = new Q4(), parentQ = new Q4();
-  const mk = () => ({ first: new Q4(), bends: poses.asleep[0].bends.map(() => new Q4()) });
-  const scratch = arms.map(() => ({ a: mk(), b: mk(), c: mk() })), scratchJ = arms.map(() => ({ a: mk(), b: mk(), c: mk() }));
+  const mk = () => ({ first: new Q4(), bends: poses.asleep[0].bends.map(() => new Q4()), scales: null });
+  const five = () => ({ a: mk(), b: mk(), c: mk(), d: mk(), e: mk() });
+  const scratch = arms.map(five), scratchJ = arms.map(five);
   const standing = poses.stand.map((s) => !!s);
   measures.standing = poses.stand.filter(Boolean).map((s) => ({ arm: s.name, breaksAt: [+s.P.x.toFixed(1), +s.P.z.toFixed(1)],
     bearingDeg: +(s.bearing * 180 / Math.PI).toFixed(1), above: s.above, top: +s.top.toFixed(1) }));
@@ -231,15 +250,26 @@ export async function makeKraken(world, opts = {}) {
     oct.setDisplay(d);
     // the rock gives way to the skin over the first half of the flush (awake and untouched the flush rests at 0.7)
     if (rock) rock.U.flush.value = Math.min(1, f / 0.55);
-    if (lights) lights.U.sheen.value = n;
+    // the night: the wet skin's gloss, and the moon's sheen on it (on the head only where it is skin: asleep its two
+    // rocks stay the island's rock)
+    if (lights) { lights.U.sheen.value = n; lights.U.moon.value = n; lights.U.moonHead.value = n * smooth(f / 0.55); }
   }
 
-  // ---- waves: a slow travelling bend along each arm, so a held pose is never frozen
+  // ---- waves: a slow travelling bend along each arm, so a held pose is never frozen. A reaching arm's end FEELS the
+  // water: its last joints dab at the surface and sway (`feel`, 0 .. 1), while its slow drift is held down so that its
+  // curl stays round the point
   const _w = new Q4();
   let breathAt = 0, lastT = null;
-  const waveOf = (j, t, amp) => (k, u, q) => {
-    const a = amp * (0.25 + 0.75 * u) * Math.sin(0.21 * t - 5.5 * u + j * 2.4);
-    const b = amp * 0.7 * (0.25 + 0.75 * u) * Math.sin(0.16 * t - 4.0 * u + j * 1.3 + 1.7);
+  const waveOf = (j, t, amp, feel = 0) => (k, u, q) => {
+    const calm = amp * (1 - 0.7 * feel) * (0.25 + 0.75 * u);
+    let a = calm * Math.sin(0.21 * t - 5.5 * u + j * 2.4);
+    let b = calm * 0.7 * Math.sin(0.16 * t - 4.0 * u + j * 1.3 + 1.7);
+    if (feel > 0 && u > 0.74) {
+      // (ripples that run out along its end, a few joints long: they never add up to a swing of the whole end)
+      const e = feel * smooth((u - 0.74) / 0.16);
+      a += e * 0.05 * Math.sin(2.4 * t - 34 * u + j);
+      b += e * 0.03 * Math.sin(1.6 * t - 21 * u + 1.3 * j);
+    }
     q.multiply(_w.setFromAxisAngle(ZAX, a)).multiply(_w.setFromAxisAngle(YAX, b));
   };
 
@@ -282,12 +312,35 @@ export async function makeKraken(world, opts = {}) {
     return mixPose(arm, keys[i], keys[i + 1], s - i, out);
   }
 
-  // ---- reach: the standing arm nearest the point reaches for it (the next nearest less), laid along a fresh path
-  // every frame; the others lean toward it a little. The point is followed with a lag (an arm this size is slow)
-  // (a reaching arm's path is laid anew only when the point has moved more than `REACH_STEP` metres since the last: a
-  // held finger costs nothing, and an eased-out arm keeps its last path)
-  const REACH_STEP = 0.6;
-  const reach = { at: new V3(), has: false, w: arms.map(() => 0), goal: arms.map(() => 0), pose: arms.map(() => null), from: arms.map(() => new V3(1e9, 0, 0)), lead: -1 };
+  // ---- reach: ONE standing arm reaches for the point: the one with the shortest way to it over the sea, round the
+  // island and never through it (poses.js reachCost), among those that stand (an arm still rising is not free). It is
+  // laid along a fresh path (poses.js reach) and blended over its stand bend by bend, the change running out from the
+  // root, so that behind it the arm already lies exactly on the path: it bows over toward the point and its end
+  // unrolls onto the water. It does that in two moves, for its own point (`own`) is at first only as far toward the
+  // point as the arm lies without paying more of itself out of the sea (poses.js reachStart); once it lies there
+  // (`REACH_PAY` of the way) its own point goes out to the point and the arm pays out after it along the water. (Laid
+  // straight for a far point, the arm first paid out under the sea and stood forty metres taller, a pole, before it
+  // fell.) On the let-go the same runs back: it is hauled in, its end winds up, and it is drawn upright on its stand.
+  // The others lean toward the point a little. The point is followed as a heavy thing follows (no jump in place or in
+  // speed).
+  // (a reaching arm's path is laid anew only when its own point has moved more than `REACH_STEP` metres since the
+  // last: a held finger costs nothing)
+  const REACH_STEP = 0.6, REACH_LAG = 0.9, REACH_PAY = 0.7;
+  const RT = { in: 2.6, out: 3.2, follow: 3.2, ...opts.reachTimes };
+  const reach = { at: new V3(), vel: new V3(), has: false, w: arms.map(() => 0), goal: arms.map(() => 0), pose: arms.map(() => null),
+    from: arms.map(() => new V3(1e9, 0, 0)), own: arms.map(() => new V3()), last: arms.map(() => new V3()),
+    lead: -1, T: null, short: 0, lean: 0, cost: arms.map(() => Infinity) };
+  // (x: 0 .. 1 how far the change has come along the arm)
+  const reachFront = (x) => (u) => smooth(x * (1 + REACH_LAG) - REACH_LAG * u);
+  // the point followed: critically damped toward where the finger is (the exact step, steady at any frame time)
+  const _e = new V3(), _c = new V3();
+  function follow(to, step) {
+    const w = RT.follow, k = Math.exp(-w * step);
+    _e.subVectors(reach.at, to);                           // x(t) = to + (e + (v + w e) t) exp(-w t)
+    _c.copy(reach.vel).addScaledVector(_e, w);
+    reach.at.copy(to).addScaledVector(_e, k).addScaledVector(_c, step * k);
+    reach.vel.multiplyScalar(k).addScaledVector(_c, -w * step * k);
+  }
   const leanMax = (opts.leanMax ?? 14) * Math.PI / 180;
   const _have = new V3(), _want = new V3(), _full = new Q4(), _joints = [];
   function leanOf(arm, pose, amount) {
@@ -303,13 +356,17 @@ export async function makeKraken(world, opts = {}) {
     return { from, over: 6, q: new Q4().slerp(_full, angle > most ? most / angle : 1) };
   }
   function chooseReach() {
-    // the standing arms by how far where they break the sea is from the point
-    const d = poses.stand.map((s) => (s ? Math.hypot(s.P.x - reach.at.x, s.P.z - reach.at.z) : Infinity));
-    let best = d.indexOf(Math.min(...d));
-    if (reach.lead >= 0 && d[reach.lead] < d[best] * 1.25) best = reach.lead;   // keep the arm already reaching unless another is much nearer
+    // the free arms by how far each would have to go; the arm already reaching keeps the point unless another's way
+    // is much shorter
+    let best = -1;
+    poses.stand.forEach((st, j) => {
+      reach.cost[j] = st && progress[j] > 0.995 ? poses.reachCost(j, reach.at) : Infinity;
+      if (reach.cost[j] < (best < 0 ? Infinity : reach.cost[best])) best = j;
+    });
+    // (by a margin small enough that an arm is not left lying across the animal's face for a point on the other side)
+    if (best >= 0 && reach.lead >= 0 && reach.cost[reach.lead] < reach.cost[best] * 1.15) best = reach.lead;
     reach.lead = best;
-    const second = d.map((x, j) => (j === best ? Infinity : x)), s2 = second.indexOf(Math.min(...second));
-    for (let j = 0; j < arms.length; j++) reach.goal[j] = j === best ? 1 : j === s2 && d[s2] < 1.4 * d[best] ? 0.45 : 0;
+    for (let j = 0; j < arms.length; j++) reach.goal[j] = j === best ? 1 : 0;
   }
 
   const motion = { lift: 0, pitch: 0, roll: 0, pivot, heave: 0, eyeHeight: eyeRest.y, head: 0 };
@@ -332,10 +389,17 @@ export async function makeKraken(world, opts = {}) {
     if (state.bind) return bind[j];
     let pose = poses.rising[j] ? risingPose(j, progress[j], sc.a)
       : mixPose(arm, poses.asleep[j], poses.up[j], rootFirst(smooth(state.rise)), sc.a);
-    // (the tip's pose keeps the sleeping run to its `from` joint, so the whole arm blends to it and only its end moves)
+    // a tip in its sleep: gathered under its point (`w`), then up through its keys (`rise`), its curl let out and
+    // wound again while it stands (`open`). (the tip's poses keep the sleeping run to their `from` joint, so the whole
+    // arm blends to them and only its end moves)
     const tp = stirNow.tip;
-    if (tp && tp.j === j && tp.w > 0) pose = mixPose(arm, pose, tp.pose, tp.w, sc.b);
-    if (reach.w[j] > 0 && reach.pose[j]) pose = mixPose(arm, pose, reach.pose[j], rootFirst(reach.w[j]), sc.c);
+    if (tp && tp.j === j && tp.w > 0) {
+      const r = clamp01(tp.rise) * (tp.keys.length - 1), i = Math.min(tp.keys.length - 2, Math.floor(r));
+      let end = mixPose(arm, tp.keys[i], tp.keys[i + 1], r - i, sc.d);
+      if (tp.open > 0) end = mixPose(arm, end, tp.opened, tp.open, sc.e);
+      pose = mixPose(arm, pose, end, tp.w, sc.b);
+    }
+    if (reach.w[j] > 0 && reach.pose[j]) pose = mixPose(arm, pose, reach.pose[j], reachFront(smooth(Math.min(1, reach.w[j] / REACH_PAY))), sc.c);
     return pose;
   }
 
@@ -372,33 +436,50 @@ export async function makeKraken(world, opts = {}) {
       head.set(kh);
       motion.head = kh * headRise;
       group.updateMatrixWorld(true);
-      // the reach point: followed with a lag; the arms that reach are chosen while it is held
+      // the reach point, followed while it is held; the arm that reaches is chosen while it is held
       const held = !!state.reach && state.rise > 0.9;
       if (held) {
-        if (!reach.has) { reach.at.copy(state.reach); reach.has = true; }
-        reach.at.lerp(state.reach, 1 - Math.exp(-step / 0.45));
+        if (!reach.has) { reach.at.copy(state.reach); reach.vel.set(0, 0, 0); reach.has = true; }
+        else follow(state.reach, step);
         chooseReach();
-      } else reach.goal.fill(0);
+      } else { reach.goal.fill(0); reach.vel.set(0, 0, 0); }
       for (let j = 0; j < arms.length; j++) {
         const g = reach.goal[j], w = reach.w[j];
-        reach.w[j] = w + (g - w) * (1 - Math.exp(-step / (g > w ? 0.55 : 0.9)));
-        if (reach.w[j] < 1e-3 && g === 0) reach.w[j] = 0;
+        reach.w[j] = g > w ? Math.min(g, w + step / RT.in) : Math.max(g, w - step / RT.out);
       }
-      if (!held && reach.w.every((w) => w === 0)) { reach.has = false; reach.lead = -1; }
+      reach.lean += ((held ? 1 : 0) - reach.lean) * (1 - Math.exp(-step / 0.7));
+      if (!held && reach.w.every((w) => w === 0) && reach.lean < 0.01) { reach.has = false; reach.lead = -1; reach.T = null; reach.lean = 0; }
       // the arms
       oct.group.getWorldQuaternion(groupQ).invert();
       bodyBone.getWorldQuaternion(parentQ).premultiply(groupQ);   // the crown's rotation in the creature's space
       const amp = mix(0.012, 0.02, state.wake);
       arms.forEach((arm, j) => {
         if (state.bind) { applyPose(arm, bind[j], parentQ); return; }
-        if (reach.w[j] > 0 && (!reach.pose[j] || reach.from[j].distanceTo(reach.at) > REACH_STEP)) {
-          const p = poses.reach(j, reach.at);
-          if (p) { reach.pose[j] = p; reach.from[j].copy(reach.at); }
+        if (reach.w[j] > 0 && poses.stand[j]) {
+          // its own point: near at first, then out to the point followed (to where that was, once the arm has let go)
+          if (reach.goal[j] > 0) reach.last[j].copy(reach.at);
+          poses.reachStart(j, reach.last[j], _want);
+          reach.own[j].lerpVectors(_want, reach.last[j], smooth((reach.w[j] - REACH_PAY) / (1 - REACH_PAY)));
+          if (!reach.pose[j] || reach.from[j].distanceTo(reach.own[j]) > REACH_STEP) {
+            const made = poses.reach(j, reach.own[j]);
+            if (made) {
+              reach.pose[j] = made.pose; reach.from[j].copy(reach.own[j]);
+              if (j === reach.lead) { reach.T = made.T; reach.short = made.short; }
+            }
+          }
         }
         const pose = poseOf(j, scratch[j]);
-        const lean = !(reach.w[j] > 0) && standing[j] && reach.has && state.rise > 0.5 ? leanOf(arm, pose, smooth(state.rise)) : null;
-        applyPose(arm, pose, parentQ, waveOf(j, t, amp), lean);
+        const w = smooth(Math.min(1, reach.w[j] / REACH_PAY)), leaning = smooth(state.rise) * reach.lean * (1 - w);
+        const lean = leaning > 0.01 && standing[j] && state.rise > 0.5 ? leanOf(arm, pose, leaning) : null;
+        applyPose(arm, pose, parentQ, waveOf(j, t, amp, w * w), lean);
       });
+      // a tip in its sleep carries its lights in the dark
+      if (lights) {
+        const tp = stirNow.tip;
+        lights.U.tipGlow.value = tp ? tp.glow : 0;
+        if (tp) { lights.U.tipArm.value = lights.armIndex(arms[tp.j]); lights.U.tipFrom.value = lights.alongArm(arms[tp.j], arms[tp.j].n - 13); }
+        lights.aim(world);
+      }
       // the eyes: the lids follow wake unless `eye` holds them; the gaze moves only when awake, to the point given
       // to look(), else to the point the arms reach for. The rock over the lids lasts until they are open
       eyes.open = state.eye ?? mix(sleepEye, 1, smooth(state.wake));
@@ -436,7 +517,7 @@ export async function makeKraken(world, opts = {}) {
           const a = J[k - 1], b = J[k];
           if ((a.y < 0) === (b.y < 0)) continue;
           const s = a.y / (a.y - b.y);
-          const rad = arm.radius ? scale * mix(arm.radius[k - 1], arm.radius[k], s) : 5;
+          const rad = arm.radius ? scale * mix(arm.radius[k - 1] * arm.size[k - 1], arm.radius[k] * arm.size[k], s) : 5;
           out.push({ arm: j, x: a.x + (b.x - a.x) * s, z: a.z + (b.z - a.z) * s, radius: rad });
         }
       });
@@ -452,8 +533,13 @@ export async function makeKraken(world, opts = {}) {
       }
       return out;
     },
-    // which arms reach and how much (for checks)
-    reaching() { return reach.has ? { at: [Math.round(reach.at.x), Math.round(reach.at.z)], w: reach.w.map((w) => +w.toFixed(2)) } : null; },
+    // which arm reaches and how far along it is, the point followed, the point its end curls round and how far that
+    // is from the point asked (for checks)
+    reaching() {
+      if (!reach.has) return null;
+      const r = (v) => [Math.round(v.x), Math.round(v.z)];
+      return { at: r(reach.at), w: reach.w.map((w) => +w.toFixed(2)), lead: reach.lead, T: reach.T ? r(reach.T) : null, short: Math.round(reach.short) };
+    },
     dispose() {
       group.removeFromParent();
       group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });

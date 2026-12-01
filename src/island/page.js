@@ -8,7 +8,8 @@
 //   ?post=1               the piece's finishing chain (ambient occlusion, bloom, anti-aliasing)
 //   ?pools=0 ?boulders=0  leave those out
 //   ?orbit=deg            the piece's asleep orbit (290 m round the island, 30 m up) at that bearing, when no ?cam
-//   ?debug=base|detail|normal|layers|steep|wet     one part of the ground's material by itself (ground.js)
+//   ?debug=albedo|base|detail|normal|layers|steep|wet     one part of the ground's material by itself (ground.js)
+//   ?tone=none            no tone curve: with ?debug=albedo the picture is the ground's colour as stored (sRGB)
 import { bootWorld, THREE } from '../world.js';
 import { makeIsland } from './index.js';
 
@@ -17,6 +18,7 @@ const canvas = document.getElementById('view'), veil = document.getElementById('
 async function boot() {
   const world = await bootWorld({ canvas });
   const { camera, scene, params } = world;
+  if (params.get('tone') === 'none') world.renderer.toneMapping = THREE.NoToneMapping;
   const num = (k, d) => (params.has(k) && params.get(k) !== '' && isFinite(+params.get(k)) ? +params.get(k) : d);
   const vec = (k, d) => { const a = (params.get(k) || '').split(',').map(Number); return a.length === 3 && a.every(isFinite) ? new THREE.Vector3(...a) : d; };
 

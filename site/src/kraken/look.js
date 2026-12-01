@@ -3,18 +3,20 @@
 //
 //   ROCK     asleep, the head skin where it stands out of the sea is the island's own rock: the island's rock scan (the
 //            terrain tool's 'rock' layer, read from the island's exported files) laid over the skin in three planes and
-//            coloured as the island's tool applies it, over the island's own ground colour at that height above the
-//            sea, wet, with weed along the waterline and lumps pushed out of the two eye turrets. Waking, the skin's own
-//            colour runs through it out from the eyes (`flush`, 0 rock .. 1 skin); the lids stay rock until they are
-//            open (`lids`).
-//   IRIS     the eye under its cornea: a pale gold iris with radial fibres, a fine grain, flecks, a darker rim and the
-//            eye bar, set back in the eye and seen through the cornea's refraction (it shifts behind the cornea as the
-//            eye turns and the camera moves); a horizontal pupil that narrows to a slit and widens (`pupil`, 0 .. 1)
-//            with the light; the cornea smooth and wet, so the sun and the sky sit on it where they would.
+//            coloured as the island's tool applies it, over the island's own granite, under a thin film of water, with
+//            the sea's dark band and weed along the waterline and lumps pushed out of the two eye turrets. Waking, the
+//            skin's own colour runs through it out from the eyes (`flush`, 0 rock .. 1 skin); the lids stay rock until
+//            they are open (`lids`).
+//   IRIS     the eye under its cornea: a pale gold iris packed with grains of pigment, in soft patches of lighter and
+//            darker gold, with flecks, a darker rim and the eye bar, set back in the eye and seen through the cornea's
+//            refraction (it shifts behind the cornea as the eye turns and the camera moves); a level pupil with round
+//            ends that narrows to a slit and widens (`pupil`, 0 .. 1) with the light; the cornea smooth and wet, so the
+//            sun and the sky sit on it where they would.
 //   LIGHTS   the photophores at night: rows along the backs of the arms, the suckers' discs, a ring round each eye,
 //            sparse organs on the head and mantle but none close round the eyes, a few on the turrets' tops; a slow
 //            wave that can run out over them from the eyes (`wave`, lit in the dark even where the display has them
-//            dark); and the wet skin glossier in the dark, so the moon's light lies along it.
+//            dark); one arm's end lit by itself (a tip that comes up in its sleep); the wet skin glossier in the dark,
+//            and the moon's own sheen on it, so that the animal reads as a body from far off and not only as lights.
 //
 // Everything reads the creature's bind pose (positionGeometry, normalGeometry: the patterns ride the skin), in its own
 // units; `scale` is metres per unit.
@@ -45,10 +47,15 @@ function prep(tex, srgb) {
 // ---- ROCK ---------------------------------------------------------------------------------------------------------
 // base: the folder of the island's exported files (island.json and its detail atlas). offset: the creature's frame in
 // the world at rest (world = offset + scale * c); lift: metres the head stands higher than that asleep. granite: the
-// linear colour the island's ground has a metre or two above the sea (its base map there), which the scan modulates.
+// linear colour of the island's rock, which the scan modulates (when absent: the colour the island's own description
+// gives its rock layer, times `dim`, the share of it the island's ground shows a metre or two above the sea: so
+// the two rocks follow the island if its rock is recoloured); band: the heights above the sea between which the dark
+// band the sea keeps wet gives way to that granite; wet: how much the film of water darkens it; gloss and coat: the
+// rock's own roughness against the scan's and the film's coat over it (a smooth dome just out of the sea is seen at a
+// grazing angle: with a strong film it mirrors the sky and reads mauve beside the island's salmon shore).
 // Returns { U: { flush }, maps } or null when the island's files cannot be read (the skin then keeps its asleep tint).
 export async function makeRock(oct, body, { scale, offset, lift = 0, base = new URL('../../assets/island/', import.meta.url), layer = 'rock',
-  granite = [0.277, 0.119, 0.066], wet = 0.68 } = {}) {
+  granite = null, dim = 0.86, band = [0.05, 0.5], wet = 0.84, gloss = 0.85, coat = 0.14 } = {}) {
   const head = meshOf(oct, (n) => /head/.test(n));
   if (!head) return null;
   let info, maps;
@@ -84,6 +91,7 @@ export async function makeRock(oct, body, { scale, offset, lift = 0, base = new 
     transformNormalToView,
   } = THREE;
   const L = maps.layer, tile = L.tile_m, contrast = L.contrast, strength = L.normal ?? 1;
+  if (!granite) granite = L.colour ? lin(L.colour).map((c) => c * dim) : [0.277, 0.119, 0.066];
   const meanA = vec3(...L.mean_albedo_linear), meanAo = L.mean_ao ?? 1, meanRough = L.mean_roughness ?? 0.8;
   const U = { flush: uniform(0), lids: uniform(0) };
   const m = head.material;
@@ -126,11 +134,13 @@ export async function makeRock(oct, body, { scale, offset, lift = 0, base = new 
     const tilt = (q) => vec2(q.x.mul(2).sub(1), q.y.mul(2).sub(1)).mul(strength);
     const tx = tilt(Nx), ty = tilt(Ny), tz = tilt(Nz);
     const nr = normalize(n.add(vec3(0, tx.y, tx.x).mul(w.x)).add(vec3(ty.x, 0, ty.y).mul(w.y)).add(vec3(tz.x, tz.y, 0).mul(w.z)));
-    // the scan as the island's tool applies it, over the island's own ground at that height above the sea: a metre and
-    // more up its granite, lower down the dark wet band the sea keeps (its base map's means: 1-2 m and 0.3-1 m), then
-    // weed. (contrast x scan / mean + 1 - contrast) x the colour, times half the scan's occlusion over its mean
+    // the scan as the island's tool applies it, over the island's own ground: its granite (its base map's mean a metre
+    // or two up), and at the very waterline the dark band the sea keeps wet, then weed. (The island's own dark band
+    // runs to a metre up; these two rocks stand no higher than that, and all dark they read as another stone than the
+    // shore beside them.) (contrast x scan / mean + 1 - contrast) x the colour, times half the scan's occlusion over
+    // its mean
     const ratio = max(A.xyz.div(meanA).mul(contrast).add(1 - contrast), vec3(0));
-    const ground = mix(vec3(0.075, 0.059, 0.046), vec3(...granite), smoothstep(0.35, 1.3, yr));
+    const ground = mix(vec3(0.075, 0.059, 0.046), vec3(...granite), smoothstep(band[0], band[1], yr));
     const rock = ground.mul(ratio).mul(N.w.mul(0.5 / meanAo).add(0.5)).toVar();
     // the old waterline: fucoid weed in fronds hanging down the rock, barnacles in it, kelp below
     const nz1 = mx_fractal_noise_float(pm.mul(0.45), 3, 2.0, 0.5).mul(0.5).add(0.5).toVar();
@@ -144,15 +154,14 @@ export async function makeRock(oct, body, { scale, offset, lift = 0, base = new 
     rock.assign(mix(rock, wc.mul(ratio.dot(vec3(0.2126, 0.7152, 0.0722))), weed));
     // wet: the island's film darkens its rock (x 0.78 where it runs wet); the weed is wet weed already
     rock.assign(rock.mul(mix(float(wet), float(1), weed)));
-    const rr = clamp(N.z.div(meanRough).mul(0.85).mul(0.55), 0.12, 1).toVar();
+    const rr = clamp(N.z.div(meanRough).mul(0.85).mul(gloss), 0.12, 1).toVar();
     rr.assign(mix(rr, float(0.3), weed.mul(fr.mul(0.6).add(0.4))));
-    // the water over it: a film everywhere it is awash (the island's film is a coat of 0.2; this rock is washed by
-    // every wave), thinner on the weed
+    // the water over it: a thin film (the island's is a coat of 0.2 where it runs wet), thinner on the weed
     return Out(
       mix(col0, rock, k),
       mix(rough0, rr, k),
       normalize(mix(nrm0, transformNormalToView(nr), k)),
-      k.mul(mix(float(0.42), float(0.12), weed)),
+      k.mul(mix(float(coat), float(Math.min(coat, 0.12)), weed)),
     );
   });
   const S = shade();
@@ -188,8 +197,8 @@ export function makeIris(oct, body, opts = {}) {
   if (!mesh?.material?.colorNode) return null;
   const m = mesh.material;
   const {
-    Fn, struct, uniform, positionGeometry, float, vec2, vec3, mix, smoothstep, clamp, max, min, pow, abs, sqrt, exp, dot,
-    normalize, length, refract, step, fwidth, normalView, mx_noise_float, mx_cell_noise_float,
+    Fn, struct, uniform, positionGeometry, float, vec2, vec3, mix, smoothstep, max, min, abs, sqrt, exp, dot,
+    normalize, length, refract, step, fwidth, normalView, mx_noise_float, mx_cell_noise_float, mx_worley_noise_float,
   } = THREE;
   const L = eyeFrame(body.eyes.L), R = eyeFrame(body.eyes.R);
   const U = {
@@ -221,13 +230,26 @@ export function makeIris(oct, body, opts = {}) {
     const X = I.x.div(rmax).toVar(), Y = I.y.div(rmax).toVar();
     const rho = length(vec2(X, Y)).toVar();
     const dir = vec2(X, Y).div(max(rho, 1e-4));
-    // the iris: radial fibres, a lighter collarette round the pupil, small dark flecks, a darker rim
+    // the iris: a granular field (a living iris is packed with small pigment cells, each a paler grain with a darker
+    // edge, not combed into rays), soft patches of lighter and darker gold that break its roundness, only a trace of
+    // radial fibres under them, a lighter collarette round the pupil whose line wanders, small dark flecks, a darker rim
+    const P2 = vec2(X, Y);
+    // (the field is pulled about at two sizes, so the grains crowd in places and open in others: no two patches of it
+    // are packed alike)
+    const Pw = P2.add(vec2(mx_noise_float(vec3(P2.mul(2.3), 4.0)), mx_noise_float(vec3(P2.mul(2.3), 9.0))).mul(0.11))
+      .add(vec2(mx_noise_float(vec3(P2.mul(8.7), 14.0)), mx_noise_float(vec3(P2.mul(8.7), 19.0))).mul(0.025)).toVar();
+    const patch = mx_noise_float(vec3(Pw.mul(4.2), 2.0)).mul(0.5).add(0.5).toVar();
     const fib = mx_noise_float(vec3(dir.x.mul(9), dir.y.mul(9), rho.mul(1.7))).mul(0.5).add(0.5);
-    const fib2 = mx_noise_float(vec3(dir.x.mul(26), dir.y.mul(26), rho.mul(3.3).add(7.0))).mul(0.5).add(0.5);
-    // (and a fine granular grain over them: a living iris is speckled with small chromatophores, not combed)
-    const grain = mx_noise_float(vec3(X.mul(38), Y.mul(38), 1.3)).mul(0.5).add(0.5);
-    const col = vec3(U.gold).mul(fib.mul(0.28).add(0.8).add(fib2.sub(0.5).mul(0.16)).add(grain.sub(0.5).mul(0.22))).toVar();
-    col.assign(col.mul(float(1).add(exp(sq(rho.sub(0.44).div(0.11)).negate()).mul(0.16))));
+    // (the distance to the nearest grain's middle, at two sizes; without three's cell distance, a plain grain)
+    const grains = (n, seed) => (mx_worley_noise_float
+      ? float(1).sub(smoothstep(0.16, 0.62, mx_worley_noise_float(vec3(Pw.mul(n), seed), float(0.95))))
+      : mx_noise_float(vec3(Pw.mul(n * 1.4), seed)).mul(0.5).add(0.5));
+    const gA = grains(29, 2.0).toVar(), gB = grains(63, 5.0);
+    const tone = float(0.7).add(gA.mul(0.3)).add(gB.mul(0.2)).add(patch.sub(0.5).mul(0.38)).add(fib.sub(0.5).mul(0.07));
+    const col = vec3(U.gold).mul(tone).toVar();
+    // (between the grains the pigment is a redder brown)
+    col.assign(mix(col.mul(vec3(0.82, 0.62, 0.5)), col, gA.mul(0.75).add(0.25)));
+    col.assign(col.mul(float(1).add(exp(sq(rho.add(patch.sub(0.5).mul(0.12)).sub(0.44).div(0.11)).negate()).mul(0.16))));
     // round flecks of darker pigment, each in its own cell of a jittered lattice (a disc, never the cell's square)
     const fq = vec2(X, Y).mul(15), fc = fq.floor();
     const fj = vec2(mx_cell_noise_float(vec3(fc, 1.0)), mx_cell_noise_float(vec3(fc, 2.0))).sub(0.5).mul(0.5);
@@ -235,15 +257,18 @@ export function makeIris(oct, body, opts = {}) {
     const fleck = float(1).sub(smoothstep(0.14, 0.34, fd)).mul(smoothstep(0.78, 0.9, mx_cell_noise_float(vec3(fc, 3.0)))).mul(smoothstep(0.2, 0.35, rho));
     col.assign(mix(col, col.mul(vec3(0.55, 0.45, 0.38)), fleck.mul(0.6)));
     col.assign(mix(col, vec3(U.rim), smoothstep(0.72, 1.0, rho).mul(0.85)));
-    // the pupil: a horizontal bar with rounded ends; `pupil` 0 a thin slit .. 1 a wide dark bar
+    // the pupil: a level bar with round ends, a little fuller at its two ends than across its middle (as the
+    // animal's is: in daylight a slit that ends in two rounded lobes, never in points); `pupil` 0 a thin slit .. 1 a
+    // wide dark bar. Its outline as a distance: the bar's half height at this place along it, rounded off at the ends
     const hh = mix(float(0.035), float(0.36), U.pupil), ww = mix(float(0.47), float(0.6), U.pupil);
-    const e = pow(abs(X).div(ww), 4).add(pow(abs(Y).div(hh), 2)).toVar();
-    const aa = fwidth(e).mul(1.5).add(0.02);
-    const inside = float(1).sub(smoothstep(float(1).sub(aa), float(1).add(aa), e)).toVar();
+    const half = hh.mul(float(1).add(smoothstep(0.45, 0.95, abs(X).div(ww)).mul(mix(float(0.42), float(0.0), U.pupil)))).toVar();
+    const edge = length(vec2(max(abs(X).sub(ww.sub(half)), 0), Y)).sub(half).toVar();
+    const aa = fwidth(edge).mul(1.2).add(0.003);
+    const inside = float(1).sub(smoothstep(aa.negate(), aa, edge)).toVar();
     // the eye bar: a dark rust line level with the pupil, out to the iris's edge
     const bar = exp(sq(Y.div(0.07)).negate()).mul(smoothstep(0.0, 0.12, abs(X).sub(ww)));
     col.assign(mix(col, vec3(U.bar), bar.mul(0.55)));
-    col.assign(col.mul(float(1).sub(float(1).sub(smoothstep(1.0, 1.7, e)).mul(float(1).sub(inside)).mul(0.4))));
+    col.assign(col.mul(float(1).sub(float(1).sub(smoothstep(0.0, 0.1, edge)).mul(float(1).sub(inside)).mul(0.4))));
     col.assign(mix(col, vec3(0.004, 0.005, 0.007), inside));
     // beyond the iris's edge the ray finds the dark rust inside of the eye's rim
     col.assign(mix(col, vec3(0.05, 0.022, 0.01), smoothstep(0.98, 1.08, rho)));
@@ -301,24 +326,64 @@ export function makeIris(oct, body, opts = {}) {
 // The photophores (the runtime's own law for the head's sparse organs: displayPhotophores; the rows and the rings are
 // placed here; the suckers' pale discs glow too, as the deep-sea octopus Stauroteuthis's photophores stand in its
 // suckers' place: so an arm reads from its oral side, which the standing arms turn to the open sea) and the night's
-// gloss. arms: arms.js readArms(). Returns { U: { wave, waveAmp, sheen } }.
-export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lift = 0, ring = 13, ringAngle = 64, ringSize = 0.5, ringGlow = 0.35, rowGap = 1.15, cover = 0.85, suckers = 0.15 } = {}) {
+// gloss; the moon on the wet skin; one arm's end lit by itself (a tip that comes up in its sleep). arms: arms.js
+// readArms(). moon: the sheen's strengths ({ body, fill, spec, back, rim, power }); graze: the roughness the arms' skin
+// is taken to have where it faces the sky and is seen along its length.
+// Returns { U: { wave, waveAmp, sheen, moon, moonHead, moonDir, moonUp, tipArm, tipFrom, tipGlow }, aim(world),
+// armIndex(arm), alongArm(arm, joint) }.
+export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lift = 0, ring = 13, ringAngle = 64, ringSize = 0.5, ringGlow = 0.35, rowGap = 1.15, cover = 0.85, suckers = 0.15, moon = {}, graze = 0.74 } = {}) {
   const G = oct.uniforms || {};
   if (!G.glow || !G.glowColor || !G.t) return null;
   const {
     uniform, positionGeometry, normalGeometry, float, vec2, vec3, mix, smoothstep, clamp, max, min, abs, sqrt, exp, sin,
-    atan, acos, dot, normalize, length, floor, fract, mx_cell_noise_float, mx_noise_float,
+    atan, acos, dot, normalize, length, floor, fract, mx_cell_noise_float, mx_noise_float, normalWorld, positionWorld,
+    cameraPosition, normalView, positionViewDirection,
   } = THREE;
-  const U = { wave: uniform(-1000), waveAmp: uniform(0), sheen: uniform(0) };
+  const U = {
+    wave: uniform(-1000), waveAmp: uniform(0), sheen: uniform(0),
+    moon: uniform(0), moonHead: uniform(0), moonDir: uniform(new V3(0, 1, 0)), moonUp: uniform(1),
+    tipArm: uniform(-100), tipFrom: uniform(0), tipGlow: uniform(0),
+  };
   const v3 = (v) => vec3(v.x, v.y, v.z);
   const head = meshOf(oct, (n) => /head/.test(n)), arm = meshOf(oct, (n) => /arms/.test(n));
   const p = positionGeometry, n = normalize(normalGeometry);
   const S = scale;
   // brightness: the display key (night and waking), a slow shimmer, and the wave, which lights the organs it passes
-  // in the dark whether or not the display has them lit (asleep it has them dark)
+  // in the dark whether or not the display has them lit (asleep it has them dark); `own`: a part lit by itself
   const waveAt = (dist) => U.waveAmp.mul(exp(sq(dist.sub(U.wave).div(22)).negate()));
-  const glowOf = (organ, phase, dist) => vec3(G.glowColor).mul(organ).mul(6.0)
-    .mul(sin(G.t.mul(0.7).sub(phase)).mul(0.3).add(0.7)).mul(G.glow.add(G.night.mul(waveAt(dist)).mul(0.9)));
+  const glowOf = (organ, phase, dist, own = null) => {
+    const lit = G.glow.add(G.night.mul(waveAt(dist)).mul(0.9));
+    return vec3(G.glowColor).mul(organ).mul(6.0).mul(sin(G.t.mul(0.7).sub(phase)).mul(0.3).add(0.7)).mul(own ? lit.add(G.night.mul(own)) : lit);
+  };
+  // THE MOON ON WET SKIN. The night's key light is the moon's (the world's sky moves its one key light to the moon and
+  // dims it), far too weak on skin this dark for the animal to read from the wide shot: from there it was a black
+  // shape carrying lights. So the wet skin answers that light with a sheen of its own, by night only (`k`, 0 by day:
+  // the day's look is untouched): a broad highlight where the skin faces between the moon and the eye (wet skin
+  // metres across is rippled and beaded, so its highlight is a wide band, not a line), the moon's side of every limb
+  // lifted a little with the skin's own mottle showing in it, and the night sky caught along its edges.
+  // Seen against the moon the animal shows its unlit side: there a wet limb has a bright line along the edges that
+  // still catch the moon (its back-lit rim), and its dark side keeps a little of the night sky's own light (`fill`),
+  // with the skin's mottle in it, so that it stands off the dark sea as a body and not as a hole in it.
+  const MOON = { body: 0.038, fill: 0.016, spec: 0.3, back: 0.6, rim: 0.07, power: 16, ...moon };
+  const moonOn = (k, color, rough) => {
+    const N = normalWorld, V = cameraPosition.sub(positionWorld).normalize(), L = vec3(U.moonDir);
+    const nl = N.dot(L), nv = N.dot(V).clamp(0, 1), nh = N.dot(L.add(V).normalize()).max(0);
+    const side = nl.mul(0.5).add(0.5).clamp(0, 1), dark = float(1).sub(side);
+    const tone = color.dot(vec3(0.2126, 0.7152, 0.0722)).mul(5.0).add(0.35).min(1.6);
+    const gloss = float(1.2).sub(rough).clamp(0.3, 1);
+    const wide = nh.pow(MOON.power).mul(smoothstep(-0.2, 0.3, nl)).mul(gloss);
+    const edge = float(1).sub(nv).pow(3);
+    const against = V.dot(L).negate().clamp(0, 1);                  // 1: the eye looks straight toward the moon
+    const backlit = float(1).sub(nv).pow(1.8).mul(smoothstep(-0.6, 0.2, nl)).mul(against.mul(0.75).add(0.25)).mul(gloss);
+    return vec3(0.5, 0.63, 0.95).mul(side.mul(side).mul(tone).mul(MOON.body).add(wide.mul(MOON.spec)).add(backlit.mul(MOON.back))).mul(U.moonUp)
+      .add(vec3(0.3, 0.4, 0.7).mul(dark.mul(dark).mul(tone).mul(MOON.fill)))
+      .add(vec3(0.2, 0.3, 0.55).mul(edge.mul(N.y.mul(0.35).add(0.65))).mul(MOON.rim)).mul(k);
+  };
+  // which arm a place on the skin belongs to, by its bearing about the crown at the bind (the arms' bearings lie in
+  // the middle of these sectors), and one arm's end lit by itself: past `tipFrom` along arm `tipArm`
+  const sectorOf = (dx, dz) => floor(atan(dx, dz).mul(arms.length / (2 * Math.PI)));
+  const tipOn = (sector, along) => U.tipGlow.mul(float(1).sub(smoothstep(0.25, 0.75, sector.sub(U.tipArm).abs())))
+    .mul(smoothstep(U.tipFrom, U.tipFrom.add(0.02), along));
 
   // the eyes' frames: a ring of organs round each, and none of the sparse ones close by
   const eL = eyeFrame(body.eyes.L), eR = eyeFrame(body.eyes.R);
@@ -355,7 +420,8 @@ export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lif
     const rings = max(rl.organ, rr.organ);
     const light = glowOf(rings, rl.k.add(rr.k).mul(0.9), dEye)
       .add(ph ? ph.emissive.mul(away) : vec3(0))
-      .add(glowOf(topOrgan, mx_cell_noise_float(cellT).mul(6), dEye));
+      .add(glowOf(topOrgan, mx_cell_noise_float(cellT).mul(6), dEye))
+      .add(moonOn(U.moonHead, m.colorNode, m.roughnessNode));
     m.emissiveNode = m.emissiveNode ? m.emissiveNode.add(light) : light;
     m.roughnessNode = m.roughnessNode.mul(mix(float(1), float(0.6), U.sheen));
     m.needsUpdate = true;
@@ -387,9 +453,16 @@ export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lif
       organs = organs.add(float(1).sub(smoothstep(rad.mul(size * 0.55), rad.mul(size), dd)).mul(keep));
     }
     organs = organs.mul(smoothstep(0.004, 0.02, s));
-    const light = glowOf(organs.mul(1.3), sig.mul(0.45).add(az.mul(1.7)), s.mul(S).add(26));
+    const light = glowOf(organs.mul(1.3), sig.mul(0.45).add(az.mul(1.7)), s.mul(S).add(26), tipOn(sectorOf(dx, dz), s))
+      .add(moonOn(U.moon, m.colorNode, m.roughnessNode));
     m.emissiveNode = m.emissiveNode ? m.emissiveNode.add(light) : light;
-    m.roughnessNode = m.roughnessNode.mul(mix(float(1), float(0.6), U.sheen));
+    // Skin that faces the sky and is seen along its length (an arm lying out toward the camera) mirrors the bright sky
+    // as any wet thing does at a grazing angle: its whole top went pale and lilac beside the standing arms, whose
+    // sides face the horizon. There the skin is taken as rough as a wet hide metres across is at this size (rippled,
+    // beaded): it keeps its gloss where it faces the eye and loses the mirror. Upright skin is as it was.
+    const skyward = smoothstep(0.3, 0.8, normalWorld.y).mul(float(1).sub(smoothstep(0.12, 0.6, normalView.dot(positionViewDirection).clamp(0, 1))));
+    const wetRough = m.roughnessNode.mul(mix(float(1), float(0.6), U.sheen));
+    m.roughnessNode = mix(wetRough, wetRough.max(graze), skyward);
     m.needsUpdate = true;
 
     // the suckers' pale discs (their masks pack's B: rim 1, disc 0.66, cup 0.33, wall 0), read from the creature's own
@@ -401,10 +474,28 @@ export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lif
       const b = THREE.texture(src.thicknessMap, THREE.uv()).b;
       const disc = smoothstep(0.52, 0.6, b).mul(float(1).sub(smoothstep(0.74, 0.84, b)));
       const ps = positionGeometry, rs = sqrt(sq(ps.x.sub(cx)).add(sq(ps.z.sub(cz)))), ss = rs.sub(rRoot).max(0);
-      const sl = glowOf(disc.mul(suckers), ss.mul(40), ss.mul(S).add(26));
+      const sl = glowOf(disc.mul(suckers), ss.mul(40), ss.mul(S).add(26), tipOn(sectorOf(ps.x.sub(cx), ps.z.sub(cz)), ss));
       sm.material.emissiveNode = sm.material.emissiveNode ? sm.material.emissiveNode.add(sl) : sl;
       sm.material.needsUpdate = true;
     }
   }
-  return { U };
+  const cx0 = arms.length ? arms.reduce((s, a) => s + a.root.x, 0) / arms.length : 0, cz0 = arms.length ? arms.reduce((s, a) => s + a.root.z, 0) / arms.length : 0;
+  return {
+    U,
+    // where the moon stands, for the sheen: the sky's own moon (its place moves smoothly through dusk, while the
+    // world's one key light jumps from the sun's place to the moon's part way into it), else the key light's place
+    aim(world) {
+      const at = world.sky?.moonDir ?? world.sun?.position;
+      if (!at) return;
+      const l = Math.hypot(at.x, at.y, at.z) || 1;
+      U.moonDir.value.set(at.x / l, at.y / l, at.z / l);
+      U.moonUp.value = Math.min(1, Math.max(0, (at.y / l + 0.02) / 0.2));
+    },
+    // an arm's sector (tipArm's value for it), and how far along it one of its joints lies at the bind (tipFrom's)
+    armIndex: (a) => Math.floor((a.azimuth * arms.length) / (2 * Math.PI)),
+    alongArm: (a, joint) => {
+      const k = Math.max(0, Math.min(a.n - 1, joint)), x = a.root.x + a.out.x * a.at[k] - cx0, z = a.root.z + a.out.z * a.at[k] - cz0;
+      return Math.max(0, Math.hypot(x, z) - Math.hypot(a.root.x - cx0, a.root.z - cz0));
+    },
+  };
 }

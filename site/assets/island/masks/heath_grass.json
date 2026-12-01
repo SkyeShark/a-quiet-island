@@ -1,0 +1,13 @@
+{
+ "name": "heath_grass",
+ "file": "heath_grass.png",
+ "bits": 8,
+ "lo": 0.0,
+ "hi": 1.0,
+ "row_order": "row 0 is the NORTH edge",
+ "encoding": "value = lo + v / 255 * (hi - lo)",
+ "what": "heath, moss and grass where the soil lies deepest (the material's final weight)",
+ "width": 2048,
+ "height": 2048,
+ "covers": "the heightfield's window"
+}

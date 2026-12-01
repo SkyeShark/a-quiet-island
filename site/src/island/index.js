@@ -65,7 +65,7 @@ export async function makeIsland(world, {
   const group = new THREE.Group();
   group.name = 'island';
   const sh = makeShore(frame, { heightAt, ...shore });
-  const ground = new THREE.Mesh(groundGeometry(heights, n, frame, { cut: info.mesh.cut }), groundMaterial(T, info, sh, { debug }));
+  const ground = new THREE.Mesh(groundGeometry(heights, n, frame, { cut: info.mesh.cut, fineAbove: info.mesh.fine_above }), groundMaterial(T, info, sh, { debug }));
   ground.name = 'island_ground';
   ground.castShadow = true; ground.receiveShadow = true;
   group.add(ground);
