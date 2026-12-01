@@ -1,5 +1,5 @@
 out/
 dist/
 node_modules/
-# the parts' exports as packed by tools/pack_assets.mjs; site/ carries the ones the page loads
+# the parts' exports packed for the page; site/ carries the ones the page loads
 /assets/

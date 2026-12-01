@@ -3,6 +3,7 @@ import { bootWorld, THREE } from './world.js';
 import { makeInput } from './direct/input.js';
 import { makeDirector, makeWords } from './direct/director.js';
 import { makeScore } from './direct/score.js';
+import { makeSound } from './sound/index.js';
 
 // the piece's origin is the animal's middle; the island's own middle sits behind it, over the mantle
 const ISLAND_AT = new THREE.Vector3(0, 0, -38);
@@ -23,6 +24,9 @@ async function boot() {
 
   // ---- the parts. ?parts=ocean,island,... draws only those (for looking at one thing at a time) ----
   const want = new Set((world.params.get('parts') ?? 'ocean,kraken,island,forest').split(',').filter(Boolean));
+  // the trees' pictures are fetched and decoded while the sea and the island load (?forest=full|light|auto)
+  const forestQuality = world.params.get('forest') || 'auto';
+  const forestModule = want.has('forest') ? import('./forest/index.js').then((m) => { m.prefetchForest({ quality: forestQuality }); return m; }) : null;
   let ocean = null, island = null, kraken = null;
   if (want.has('ocean')) {
     say('the sea');
@@ -30,32 +34,44 @@ async function boot() {
     ocean = await makeOcean(world, { tier: world.params.get('sea') || 'full' });
     world.onFrame((dt, t) => ocean.update(dt, t));
   }
-  if (want.has('kraken')) {
-    say('what sleeps under it');
-    const { makeKraken } = await import('./kraken/index.js');
-    kraken = await makeKraken(world, { scale: 450 });
-    // its lights in the skin show only in the dark
-    const night = kraken.oct?.uniforms?.night;
-    world.onFrame((dt, t) => { kraken.update(dt, t); if (night) night.value = Math.max(0, Math.min(1, (-world.sky.sunDir.y - 0.04) / 0.14)); });
-  }
+  // The animal loads after everything else is drawing (loadKraken, below). Until it is in, the island rests on a
+  // carrier where the animal's mount rests (the origin, unturned), so nothing moves when it changes hands.
+  const carrier = new THREE.Group();
+  carrier.name = 'carrier';
+  world.scene.add(carrier);
   if (want.has('island')) {
     say('the island');
     const { makeIsland } = await import('./island/index.js');
-    island = await makeIsland(world);
+    island = await makeIsland(world, { sea: ocean });     // the sea's waves wet the rock at the waterline
     island.group.position.copy(ISLAND_AT);                 // the island rides the animal's mantle, behind its eyes
-    (kraken ? kraken.mount : world.scene).add(island.group);
+    carrier.add(island.group);
+    // the sea knows the island is there: waves die on its shore, the shallows over its skirt, the foam line
+    if (ocean) ocean.setDepth({ island });
+  }
+  async function loadKraken() {
+    const { makeKraken } = await import('./kraken/index.js');
+    // built out of the scene and its shaders compiled before it joins, so the moving piece does not stall for it
+    const holder = new THREE.Group();
+    holder.name = 'kraken_holder';
+    // the creature file: the lighter copy made from the public one (meshopt geometry, WebP maps) unless the address
+    // names another (?creature=<path under the engine's checkout>, e.g. work/bestiary/octopus/octopus.glb)
+    const k = await makeKraken(world, { scale: 450, parent: holder, glb: world.params.get('creature') || '../assets/kraken/octopus.glb' });
+    try { await world.renderer.compileAsync(holder, world.camera, world.scene); } catch (e) { console.warn('kraken: compile ahead failed', e); }
+    world.scene.add(holder);
+    if (island) { k.mount.add(island.group); carrier.removeFromParent(); }
+    // its lights in the skin show only in the dark
+    const night = k.oct?.uniforms?.night;
+    world.onFrame((dt, t) => { k.update(dt, t); if (night) night.value = Math.max(0, Math.min(1, (-world.sky.sunDir.y - 0.04) / 0.14)); });
+    return k;
   }
   let forest = null;
   if (want.has('forest') && island) {
     say('the trees');
-    const { makeForest, setupSunShadow } = await import('./forest/index.js');
-    setupSunShadow(world);
-    // plants stand where the terrain tool left soil: deepest in its tree-root pockets, thinner on heath
-    const c = island.cover;
+    const { makeForest, setupSunShadow } = await forestModule;
+    setupSunShadow(world);                                 // the forest then holds the sun's shadow frame on its plants
+    // plants stand where the terrain tool left soil: trees in its tree-root pockets, scrub and heath on soil and heath
     forest = await makeForest(world, {
-      heightAt: island.heightAt,
-      mask: (x, z) => Math.min(1, c.treeRoot(x, z) + 0.75 * c.soil(x, z) + 0.45 * c.heath(x, z)),
-      bounds: island.bounds, seed: 7,
+      heightAt: island.heightAt, cover: island.cover, bounds: island.bounds, seed: 7, quality: forestQuality,
       onStage: (name, i, of) => say(`the trees  ${i} / ${of}`),
     });
     island.group.add(forest.group);
@@ -64,24 +80,34 @@ async function boot() {
 
   const input = makeInput(canvas);
   const score = makeScore();
-  const director = makeDirector(world, { input, words, score, ocean, kraken, islandAt: ISLAND_AT });
+  const place = makeSound();                               // the place's own sound under the music (named so: `sound` is the button)
+  const director = makeDirector(world, { input, words, score, sound: place, ocean, kraken: null, islandAt: ISLAND_AT });
+  world.onFrame((dt) => place.update(dt));
   // the first touch starts the sound (browsers allow it no sooner) and, at the piece's own address, asks for tilt
   const sound = document.getElementById('sound');
-  canvas.addEventListener('pointerdown', () => { score.start(); if (sound) sound.style.opacity = '0.8'; });
+  const startSound = () => { score.start(); place.start({ context: score.context, output: score.output }); };
+  canvas.addEventListener('pointerdown', () => { startSound(); if (sound) sound.style.opacity = '0.8'; });
   canvas.addEventListener('pointerup', () => { if (window.top === window) input.askTilt(); }, { once: true });
-  sound?.addEventListener('click', () => { score.start(); sound.textContent = score.mute() ? 'sound off' : 'sound on'; });
+  sound?.addEventListener('click', () => { startSound(); sound.textContent = score.mute() ? 'sound off' : 'sound on'; });
 
   // scrolled out of view in a feed, or the tab hidden: stop drawing and hush
-  let seen = true;
+  let seen = true, started = false;
   const rest = () => { const on = seen && !document.hidden; if (on) world.start(); else world.stop(); score.pause(!on); };
-  if ('IntersectionObserver' in window) new IntersectionObserver((es) => { seen = es[0].isIntersecting; if (window.__sfp?.ready) rest(); }).observe(canvas);
-  document.addEventListener('visibilitychange', () => { if (window.__sfp?.ready) rest(); });
+  if ('IntersectionObserver' in window) new IntersectionObserver((es) => { seen = es[0].isIntersecting; if (started) rest(); }).observe(canvas);
+  document.addEventListener('visibilitychange', () => { if (started) rest(); });
 
-  // a GPU that cannot keep up draws fewer pixels instead of fewer frames
-  let slow = 0, ratio = 1;
+  // A GPU that cannot keep up draws fewer pixels instead of fewer frames, and more again when it can. Frames are not
+  // judged while parts are still arriving (the animal compiles in the background) or for a moment after a change.
+  let slow = 0, quick = 0, ratio = 1, calm = 0;
   world.onFrame((dt) => {
+    if (!window.__sfp?.ready) return;
+    if ((calm -= dt) > 0) return;
     slow = slow * 0.97 + (dt > 0.034 ? 0.03 : 0);
-    if (slow > 0.6 && ratio > 0.5) { ratio = Math.max(0.5, ratio - 0.125); slow = 0; world.renderer.setPixelRatio(ratio); dispatchEvent(new Event('resize')); }
+    quick = dt < 0.02 ? quick + dt : 0;
+    let next = ratio;
+    if (slow > 0.6 && ratio > 0.5) next = Math.max(0.5, ratio - 0.125);
+    else if (quick > 4 && ratio < 1) next = Math.min(1, ratio + 0.125);
+    if (next !== ratio) { ratio = next; slow = 0; quick = 0; calm = 2; world.renderer.setPixelRatio(ratio); dispatchEvent(new Event('resize')); }
   });
 
   if (world.params.get('post') !== '0') {
@@ -94,7 +120,22 @@ async function boot() {
   const warm = await world.warmUp();
   veil.style.opacity = '0';
   world.start();
-  window.__sfp = { ready: true, world, director, input, score, ocean, island, kraken, forest, info: { hours: world.hours, warmSeconds: +warm.toFixed(1) }, stats: () => ({ ...world.stats(), mode: director.S.mode }) };
+  started = true;
+  const shown = performance.now();
+  // the animal, while the island already floats there; a touch meanwhile is kept until it is in
+  if (want.has('kraken')) {
+    kraken = await loadKraken();
+    director.setKraken(kraken);
+    place.watch({ kraken, camera: world.camera });         // an arm breaking the surface is heard, one going under too
+    // and the sea knows the animal: its head and back in the shallows, a collar and wake round every arm that stands
+    if (ocean) { ocean.setDepth({ island, kraken }); ocean.addLocal({ kraken }); }
+  }
+  // ready: every part is in (what tests and stills wait for)
+  window.__sfp = {
+    ready: true, world, director, input, score, place, ocean, island, kraken, forest,
+    info: { hours: world.hours, warmSeconds: +warm.toFixed(1), krakenAfterShown: +((performance.now() - shown) / 1000).toFixed(1) },
+    stats: () => ({ ...world.stats(), mode: director.S.mode }),
+  };
 }
 
 boot().catch((e) => {

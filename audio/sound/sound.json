@@ -1,0 +1,407 @@
+{
+ "sampleRate": 48000,
+ "units": "samples at sampleRate, in the decoded buffer",
+ "loopSamples": 3456000,
+ "about": "The sound of the place, under the music. Two ambience loops of the same length, sample-aligned: awake is asleep plus a stirred sea, so run both together from the same moment and crossfade with gains (1 - g, g). One-shots: each kind is one file holding its takes one after another; a take is [start, length].",
+ "loudnessLUFS": {
+  "asleep": -27.5,
+  "awake": -24.5
+ },
+ "loops": {
+  "asleep": {
+   "lufs": -27.5,
+   "samples": 3456000,
+   "opus": {
+    "file": "asleep.opus",
+    "loopStart": 24000,
+    "loopEnd": 3480000
+   },
+   "m4a": {
+    "file": "asleep.m4a",
+    "loopStart": 24000,
+    "loopEnd": 3480000
+   }
+  },
+  "awake": {
+   "lufs": -24.5,
+   "samples": 3456000,
+   "opus": {
+    "file": "awake.opus",
+    "loopStart": 24000,
+    "loopEnd": 3480000
+   },
+   "m4a": {
+    "file": "awake.m4a",
+    "loopStart": 24000,
+    "loopEnd": 3480000
+   }
+  }
+ },
+ "shots": {
+  "rise": {
+   "channels": 2,
+   "takes": 2,
+   "lufs": [
+    -27.0,
+    -27.0
+   ],
+   "momentaryMax": [
+    -24.47,
+    -24.12
+   ],
+   "seconds": [
+    7.0,
+    7.0
+   ],
+   "opus": {
+    "file": "rise.opus",
+    "takes": [
+     [
+      12000,
+      336000
+     ],
+     [
+      364800,
+      336000
+     ]
+    ]
+   },
+   "m4a": {
+    "file": "rise.m4a",
+    "takes": [
+     [
+      12000,
+      336000
+     ],
+     [
+      364800,
+      336000
+     ]
+    ]
+   }
+  },
+  "arm": {
+   "channels": 2,
+   "takes": 4,
+   "lufs": [
+    -27.0,
+    -27.0,
+    -27.0,
+    -27.0
+   ],
+   "momentaryMax": [
+    -22.81,
+    -23.12,
+    -23.52,
+    -24.27
+   ],
+   "seconds": [
+    5.5,
+    5.5,
+    5.5,
+    5.5
+   ],
+   "opus": {
+    "file": "arm.opus",
+    "takes": [
+     [
+      12000,
+      264000
+     ],
+     [
+      292800,
+      264000
+     ],
+     [
+      573600,
+      264000
+     ],
+     [
+      854400,
+      264000
+     ]
+    ]
+   },
+   "m4a": {
+    "file": "arm.m4a",
+    "takes": [
+     [
+      12000,
+      264000
+     ],
+     [
+      292800,
+      264000
+     ],
+     [
+      573600,
+      264000
+     ],
+     [
+      854400,
+      264000
+     ]
+    ]
+   }
+  },
+  "sink": {
+   "channels": 2,
+   "takes": 4,
+   "lufs": [
+    -28.0,
+    -28.0,
+    -28.0,
+    -28.0
+   ],
+   "momentaryMax": [
+    -23.05,
+    -23.44,
+    -22.61,
+    -23.23
+   ],
+   "seconds": [
+    3.6,
+    3.6,
+    3.6,
+    3.6
+   ],
+   "opus": {
+    "file": "sink.opus",
+    "takes": [
+     [
+      12000,
+      172800
+     ],
+     [
+      201600,
+      172800
+     ],
+     [
+      391200,
+      172800
+     ],
+     [
+      580800,
+      172800
+     ]
+    ]
+   },
+   "m4a": {
+    "file": "sink.m4a",
+    "takes": [
+     [
+      12000,
+      172800
+     ],
+     [
+      201600,
+      172800
+     ],
+     [
+      391200,
+      172800
+     ],
+     [
+      580800,
+      172800
+     ]
+    ]
+   }
+  },
+  "touch": {
+   "channels": 1,
+   "takes": 6,
+   "lufs": [
+    -30.99,
+    -37.92,
+    -32.76,
+    -30.15,
+    -29.36,
+    -34.55
+   ],
+   "momentaryMax": [
+    -29.91,
+    -34.95,
+    -29.9,
+    -27.33,
+    -29.14,
+    -31.6
+   ],
+   "seconds": [
+    0.6,
+    0.35,
+    0.54,
+    0.55,
+    0.6,
+    0.45
+   ],
+   "opus": {
+    "file": "touch.opus",
+    "takes": [
+     [
+      12000,
+      28800
+     ],
+     [
+      57600,
+      16800
+     ],
+     [
+      91200,
+      25920
+     ],
+     [
+      133920,
+      26400
+     ],
+     [
+      177120,
+      28800
+     ],
+     [
+      222720,
+      21600
+     ]
+    ]
+   },
+   "m4a": {
+    "file": "touch.m4a",
+    "takes": [
+     [
+      12000,
+      28800
+     ],
+     [
+      57600,
+      16800
+     ],
+     [
+      91200,
+      25920
+     ],
+     [
+      133920,
+      26400
+     ],
+     [
+      177120,
+      28800
+     ],
+     [
+      222720,
+      21600
+     ]
+    ]
+   }
+  },
+  "bird": {
+   "channels": 1,
+   "takes": 8,
+   "lufs": [
+    -34.28,
+    -32.93,
+    -33.88,
+    -33.74,
+    -32.88,
+    -33.83,
+    -33.1,
+    -33.24
+   ],
+   "momentaryMax": [
+    -31.0,
+    -31.0,
+    -31.0,
+    -31.0,
+    -31.0,
+    -31.0,
+    -31.0,
+    -31.0
+   ],
+   "seconds": [
+    1.6,
+    1.2,
+    1.65,
+    2.05,
+    1.65,
+    4.0,
+    1.77,
+    2.75
+   ],
+   "opus": {
+    "file": "bird.opus",
+    "takes": [
+     [
+      12000,
+      76800
+     ],
+     [
+      105600,
+      57600
+     ],
+     [
+      180000,
+      79200
+     ],
+     [
+      276000,
+      98400
+     ],
+     [
+      391200,
+      79200
+     ],
+     [
+      487200,
+      192000
+     ],
+     [
+      696000,
+      84960
+     ],
+     [
+      797760,
+      132000
+     ]
+    ]
+   },
+   "m4a": {
+    "file": "bird.m4a",
+    "takes": [
+     [
+      12000,
+      76800
+     ],
+     [
+      105600,
+      57600
+     ],
+     [
+      180000,
+      79200
+     ],
+     [
+      276000,
+      98400
+     ],
+     [
+      391200,
+      79200
+     ],
+     [
+      487200,
+      192000
+     ],
+     [
+      696000,
+      84960
+     ],
+     [
+      797760,
+      132000
+     ]
+    ]
+   }
+  }
+ },
+ "sources": "real field recordings, each CC0 or in the public domain"
+}

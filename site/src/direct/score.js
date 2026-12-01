@@ -67,6 +67,10 @@ export function makeScore({ base = new URL('../../audio/', import.meta.url), vol
   const api = {
     get ready() { return !!(ctx && meta && loop); },
     get state() { return state; },
+    // the audio context and the master bus, once start() has made them: other sound in the piece joins these, so
+    // one mute and one pause govern everything
+    get context() { return ctx; },
+    get output() { return master; },
     now: () => (ctx ? ctx.currentTime : performance.now() / 1000),
     // the passage in progress, or the last one played: { kind: 'wake' | 'settle', lineAt, endsAt } in now()'s clock
     get passage() { return passage; },
@@ -75,7 +79,9 @@ export function makeScore({ base = new URL('../../audio/', import.meta.url), vol
       if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      ctx = new AC({ latencyHint: 'playback' });
+      // 48 kHz like the files: a device whose output runs at 96 or 192 kHz would otherwise hold every decoded sound
+      // at two or four times the size
+      try { ctx = new AC({ latencyHint: 'playback', sampleRate: 48000 }); } catch { ctx = new AC({ latencyHint: 'playback' }); }
       master = ctx.createGain(); master.gain.value = muted ? 0 : volume; master.connect(ctx.destination);
       try {
         await load();

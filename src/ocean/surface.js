@@ -46,43 +46,65 @@ export function latticeAt(x, z, { cell, turn, seed, plain }) {
   };
 }
 
-export function makeSurface(world, { N, cascades, U, opts }) {
+// one band's lattice at a world point, in TSL (any stage): three patch offsets, their field weights, their foam
+// weights, and the variance-keeping factor squared
+let cellFn = null;
+export function latticeNodes(xz, band) {
+  const { wgslFn, float, vec2, vec3, floor, abs, pow, sin, dot, select } = THREE;
+  if (band.plain) return { o1: vec2(0), o2: vec2(0), o3: vec2(0), w: vec3(1, 0, 0), wf: vec3(1, 0, 0), norm2: float(1) };
+  cellFn ??= wgslFn(WGSL_CELL);
+  const c = Math.cos(band.turn), s = Math.sin(band.turn);
+  const q0 = vec2(xz.x.mul(c).add(xz.y.mul(s)), xz.y.mul(c).sub(xz.x.mul(s))).div(band.cell).toVar();
+  const warp = vec2(
+    sin(q0.y.mul(1.37).add(0.7)).add(sin(q0.y.mul(0.561).add(q0.x.mul(0.33)))),
+    sin(q0.x.mul(1.19).add(2.1)).add(sin(q0.x.mul(0.633).sub(q0.y.mul(0.41)).add(1.3))),
+  );
+  const q = q0.add(warp.mul(LATTICE.warp)).toVar();
+  const u = q.x.sub(q.y.mul(SKEW)).toVar(), v = q.y.mul(STRETCH).toVar();
+  const iu = floor(u).toVar(), iv = floor(v).toVar();
+  const fu = u.sub(iu).toVar(), fv = v.sub(iv).toVar();
+  const tz = float(1).sub(fu).sub(fv).toVar();
+  const low = tz.greaterThan(0);
+  const raw = vec3(abs(tz), select(low, fv, fv.oneMinus()), select(low, fu, fu.oneMinus())).toVar();
+  const base = vec2(iu, iv);
+  const seed = float(band.seed);
+  const o1 = cellFn(base.add(select(low, vec2(0, 0), vec2(1, 1))), seed).toVar();
+  const o2 = cellFn(base.add(select(low, vec2(0, 1), vec2(1, 0))), seed).toVar();
+  const o3 = cellFn(base.add(select(low, vec2(1, 0), vec2(0, 1))), seed).toVar();
+  const ws = pow(raw, vec3(LATTICE.sharp)).toVar();
+  const w = ws.div(ws.x.add(ws.y).add(ws.z)).toVar();
+  const wf0 = pow(raw, vec3(LATTICE.foamSharp)).toVar();
+  const wf = wf0.div(wf0.x.add(wf0.y).add(wf0.z)).toVar();
+  const norm2 = float(1).div(dot(w, w)).toVar();
+  return { o1, o2, o3, w, wf, norm2 };
+}
+
+// How much of a band's displacement survives over a bottom `depth` metres down: waves feel the bottom within about a
+// quarter of their length and die against the shore. The swell band keeps its rise and fall (the water's level
+// breathes against the rock), and only its sideways sway is taken away.
+export function bandDamping(band, depth) {
+  const { smoothstep, float } = THREE;
+  const feel = 0.25 * Math.sqrt(band.shortest * band.longest);
+  const side = smoothstep(0.05 * feel, feel, depth);
+  return { side, up: band.shortest > 20 ? float(1) : side };
+}
+
+export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
   const {
-    Fn, wgslFn, texture, uniform, varying, instanceIndex, positionGeometry, positionWorld, cameraPosition, cameraViewMatrix,
+    Fn, texture, uniform, varying, instanceIndex, positionGeometry, positionWorld, cameraPosition, cameraViewMatrix,
     float, vec2, vec3, vec4, floor, abs, max, min, exp, exp2, log, log2, sqrt, pow, sin, cos, dot, mix, select, clamp, smoothstep, step,
     normalize, length, reflect, dFdx, dFdy, pmremTexture,
   } = THREE;
-  const fCell = wgslFn(WGSL_CELL);
+  const fCell = (...a) => (cellFn ??= THREE.wgslFn(WGSL_CELL))(...a);
   const sat = (x) => clamp(x, 0, 1);
   const skySystem = world.sky?._internals?.sky ?? null;                   // the engine's sky, for its colours and its cloud shadows
-
-  // one band's lattice at a world point: three patch offsets and their weights
-  const latticeNodes = (xz, band) => {
-    if (band.plain) return { o1: vec2(0), o2: vec2(0), o3: vec2(0), w: vec3(1, 0, 0), wf: vec3(1, 0, 0), norm2: float(1) };
-    const c = Math.cos(band.turn), s = Math.sin(band.turn);
-    const q0 = vec2(xz.x.mul(c).add(xz.y.mul(s)), xz.y.mul(c).sub(xz.x.mul(s))).div(band.cell).toVar();
-    const warp = vec2(
-      sin(q0.y.mul(1.37).add(0.7)).add(sin(q0.y.mul(0.561).add(q0.x.mul(0.33)))),
-      sin(q0.x.mul(1.19).add(2.1)).add(sin(q0.x.mul(0.633).sub(q0.y.mul(0.41)).add(1.3))),
-    );
-    const q = q0.add(warp.mul(LATTICE.warp)).toVar();
-    const u = q.x.sub(q.y.mul(SKEW)).toVar(), v = q.y.mul(STRETCH).toVar();
-    const iu = floor(u).toVar(), iv = floor(v).toVar();
-    const fu = u.sub(iu).toVar(), fv = v.sub(iv).toVar();
-    const tz = float(1).sub(fu).sub(fv).toVar();
-    const low = tz.greaterThan(0);
-    const raw = vec3(abs(tz), select(low, fv, fv.oneMinus()), select(low, fu, fu.oneMinus())).toVar();
-    const base = vec2(iu, iv);
-    const seed = float(band.seed);
-    const o1 = fCell(base.add(select(low, vec2(0, 0), vec2(1, 1))), seed).toVar();
-    const o2 = fCell(base.add(select(low, vec2(0, 1), vec2(1, 0))), seed).toVar();
-    const o3 = fCell(base.add(select(low, vec2(1, 0), vec2(0, 1))), seed).toVar();
-    const ws = pow(raw, vec3(LATTICE.sharp)).toVar();
-    const w = ws.div(ws.x.add(ws.y).add(ws.z)).toVar();
-    const wf0 = pow(raw, vec3(LATTICE.foamSharp)).toVar();
-    const wf = wf0.div(wf0.x.add(wf0.y).add(wf0.z)).toVar();
-    const norm2 = float(1).div(dot(w, w)).toVar();
-    return { o1, o2, o3, w, wf, norm2 };
+  const { bed = null, local = null } = layers;
+  // the local layer at a world point: (dx, height, dz, foam), faded out toward its window's rim
+  const localNode = local ? texture(local.texture) : null;
+  const localAt = (xz, level = 0) => {
+    const uv = xz.sub(local.origin).div(local.spanU).toVar();
+    const rim = min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus())).mul(local.spanU);
+    return localNode.sample(uv).level(level).mul(sat(rim.div(40)));
   };
 
   // ---- vertex stage: the rings ------------------------------------------------------------------------------------------
@@ -104,6 +126,8 @@ export function makeSurface(world, { N, cascades, U, opts }) {
     const position = Fn(() => {
       const at = vec2(rest).toVar(), gap = float(spacing).toVar();
       const move = vec3(0).toVar();
+      // the water's depth here, over the bed (the depth layer): waves feel it and die against the shore
+      const depth = (bed ? bed.heightNode(at).negate() : float(1e3)).toVar();
       for (const c of cascades) {
         const lat = latticeNodes(at, c.band);
         const uv = at.div(c.band.L).toVar();
@@ -112,8 +136,11 @@ export function makeSurface(world, { N, cascades, U, opts }) {
         const sum = t.sample(uv.add(lat.o1)).level(lod).xyz.mul(lat.w.x)
           .add(t.sample(uv.add(lat.o2)).level(lod).xyz.mul(lat.w.y))
           .add(t.sample(uv.add(lat.o3)).level(lod).xyz.mul(lat.w.z));
-        move.addAssign(sum.mul(sqrt(lat.norm2)));
+        const damp = bandDamping(c.band, depth);
+        move.addAssign(sum.mul(sqrt(lat.norm2)).mul(vec3(damp.side, damp.up, damp.side)));
       }
+      // the local layer: what the bodies in the sea do to it
+      if (local) move.addAssign(localAt(at).xyz);
       return vec3(at.x.add(move.x), move.y, at.y.add(move.z));
     })();
     // how much of the sun the clouds let through to this spot of sea: the sky's own shadow function, per vertex
@@ -149,16 +176,17 @@ export function makeSurface(world, { N, cascades, U, opts }) {
 
   const foamMap = texture(laceTexture());
 
-  // what the sky dome draws along a ray (its gradient and the sun's glow; no disc, stars or clouds)
-  const skyBehind = (dir) => {
+  // what the sky dome draws along a ray (its gradient and the sun's glow; no disc, stars or clouds); `near` false
+  // leaves out the sun's disc and its near glow
+  const skyBehind = (dir, near = true) => {
     if (!sky) return vec3(0.6, 0.75, 0.9);
     const up = pow(clamp(dir.y.mul(1.35).add(0.02), 0, 1), 0.55);
     const mu = max(dot(dir, sky.sunDir), 0);
     const glow = sky.sunGlowI.mul(sky.celestialVisibility);
-    return mix(sky.horizon, sky.zenith, up)
+    const far = mix(sky.horizon, sky.zenith, up)
       .add(sky.sunColor.mul(pow(mu, 6).mul(0.35).mul(up.oneMinus())))
-      .add(sky.sunColor.mul(pow(mu, 900).mul(3).add(pow(mu, 60).mul(0.22)).mul(glow)))
       .add(vec3(sky.skyGlow));
+    return near ? far.add(sky.sunColor.mul(pow(mu, 900).mul(3).add(pow(mu, 60).mul(0.22)).mul(glow))) : far;
   };
 
   const erfc = (x) => exp(x.mul(x).negate()).mul(2).div(x.mul(2.319).add(sqrt(x.mul(x).mul(1.52).add(4))));   // x >= 0
@@ -172,6 +200,7 @@ export function makeSurface(world, { N, cascades, U, opts }) {
     const rest = v.rest;
     const gx = dFdx(rest).toVar(), gy = dFdy(rest).toVar();
     const slope = vec2(0).toVar(), variance = float(U.subVariance).toVar(), held = float(0).toVar();
+    const depth = (bed ? bed.heightNode(rest).negate() : float(1e3)).toVar();
     for (const c of cascades) {
       const lat = latticeNodes(rest, c.band);
       const uv = rest.div(c.band.L).toVar(), ux = gx.div(c.band.L).toVar(), uy = gy.div(c.band.L).toVar();
@@ -180,12 +209,20 @@ export function makeSurface(world, { N, cascades, U, opts }) {
       const b = t.sample(uv.add(lat.o2)).grad(ux, uy).toVar();
       const e = t.sample(uv.add(lat.o3)).grad(ux, uy).toVar();
       const w = lat.w;
-      slope.addAssign(a.xy.mul(w.x).add(b.xy.mul(w.y)).add(e.xy.mul(w.z)).mul(sqrt(lat.norm2)));
+      const damp = bandDamping(c.band, depth).side;
+      slope.addAssign(a.xy.mul(w.x).add(b.xy.mul(w.y)).add(e.xy.mul(w.z)).mul(sqrt(lat.norm2)).mul(damp));
       const lost = max(a.z.sub(dot(a.xy, a.xy)), 0).mul(w.x.mul(w.x))
         .add(max(b.z.sub(dot(b.xy, b.xy)), 0).mul(w.y.mul(w.y)))
         .add(max(e.z.sub(dot(e.xy, e.xy)), 0).mul(w.z.mul(w.z)));
-      variance.addAssign(lost.mul(lat.norm2));
-      held.addAssign(a.w.mul(lat.wf.x).add(b.w.mul(lat.wf.y)).add(e.w.mul(lat.wf.z)));
+      variance.addAssign(lost.mul(lat.norm2).mul(damp.mul(damp)));
+      held.addAssign(a.w.mul(lat.wf.x).add(b.w.mul(lat.wf.y)).add(e.w.mul(lat.wf.z)).mul(damp));
+    }
+    // the local layer's own slope, from its height a cell either side
+    if (local) {
+      const h = local.cell;
+      const sx = localAt(rest.add(vec2(h, 0))).y.sub(localAt(rest.sub(vec2(h, 0))).y);
+      const sz = localAt(rest.add(vec2(0, h))).y.sub(localAt(rest.sub(vec2(0, h))).y);
+      slope.addAssign(vec2(sx, sz).div(2 * h));
     }
     return vec4(slope, variance, held);
   })();
@@ -225,7 +262,10 @@ export function makeSurface(world, { N, cascades, U, opts }) {
     const R0 = reflect(V.negate(), Nv).toVar();
     const R = normalize(vec3(R0.x, max(R0.y, 0.02), R0.z)).toVar();
     const rough = clamp(pow(s2.mul(2), 0.25), 0.04, 1).toVar();
-    const skyMirror = mirror ? min(pmremTexture(mirror.texture, R, rough), vec3(U.envClamp)) : skyBehind(R);
+    // The sun's light on the facets is the glitter's (below). In the prefiltered sky the sun's disc is smeared into a
+    // wide bright glow, which the mirror would add a second time as a grey wash over the whole glitter: the mirror is
+    // held to a few times what the sky itself draws there without the sun (clouds stay brighter than blue sky).
+    const skyMirror = mirror ? min(pmremTexture(mirror.texture, R, rough), skyBehind(R, false).mul(U.envClamp).add(0.02)) : skyBehind(R);
     const skyAverage = (mirror ? pmremTexture(mirror.texture, vec3(0, 1, 0), float(1)) : skyBehind(vec3(0, 1, 0))).toVar();
 
     // ---- the key light on the facets
@@ -268,7 +308,17 @@ export function makeSurface(world, { N, cascades, U, opts }) {
     const crest = sat(P.y.div(U.crestHeight));
     const through = pow(max(dot(L, V.negate()), 0), 4).mul(pow(dot(L, N).mul(-0.5).add(0.5), 3)).mul(crest).mul(U.crestGlow)
       .add(nv.mul(nv).mul(max(L.y, 0)).mul(U.bodyGlow));
-    const body = vec3(U.waterColor).mul(down).div(Math.PI).add(vec3(U.scatterColor).mul(E).mul(through));
+    let body = vec3(U.waterColor).mul(down).div(Math.PI).add(vec3(U.scatterColor).mul(E).mul(through));
+    // Over a shallow bottom (the depth layer) the bottom shows through: light that reaches it and comes back, each
+    // colour lost over its own length of water (red first), so the water over pale rock turns pale and green and over
+    // the animal's back takes its red-brown.
+    const under = bed ? bed.sample(P.xz).toVar() : null;
+    const water = bed ? max(P.y.sub(under.x), 0).toVar() : null;
+    if (bed) {
+      const T = exp(vec3(water).mul(-2).div(U.shallowReach)).toVar();
+      const bottom = mix(vec3(U.rockColor), vec3(U.skinColor), under.y);
+      body = mix(body, bottom.mul(down).div(Math.PI), T);
+    }
     const sea = skyMirror.mul(fresnel).add(body.mul(fresnel.oneMinus())).add(glitter).toVar();
 
     // ---- foam. Coverage comes from the held fold measure; a cellular lace, stretched along the wind, eats into
@@ -278,7 +328,27 @@ export function makeSurface(world, { N, cascades, U, opts }) {
     const patchy = foamMap.sample(along.mul(vec2(1 / 7.3, 1 / 2.1))).r.toVar();
     const lace = foamMap.sample(along.mul(vec2(1 / 3.1, 1 / 0.83)).add(0.37)).r.mul(0.6).add(foamMap.sample(rest.mul(1 / 0.47).add(0.11)).r.mul(0.4)).toVar();
     const cover = smoothstep(U.foamStart, U.foamFull, held.negate().add(patchy.sub(0.45).mul(0.2))).toVar();
-    const thick = sat(cover.mul(1.15).sub(lace.oneMinus().mul(1.25)).mul(1.8)).toVar();
+    // foam too thick to open into lace (churned water at a shore): seen far off or at a grazing angle the lace
+    // averages out and would eat it, so it keeps its own coverage
+    let solid = float(0);
+    // the shore's foam: a band at the water's edge, wider and whiter after each surge of the swell (the wash the
+    // depth layer holds), and the foam the bodies in the sea churn (the local layer)
+    if (bed) {
+      // foam spilled from the shore: a few metres out from the water's edge on any slope, more after each surge and
+      // while the shore pours water; and a band over shallow water (wide over gentle slabs)
+      const spilled = bed.spill(P.xz, 3.2).x.mul(0.6).add(bed.spill(P.xz, 5.0).x.mul(0.4));
+      const band = float(0.8).add(under.z.mul(1.8));
+      const edge = float(1).sub(smoothstep(0, band, water)).toVar();
+      // where the shore is pouring water (just out of the sea), the water churns white several metres out
+      const churn = sat(bed.spill(P.xz, 5.5).y.mul(9).sub(0.05));
+      const strength = max(max(sat(spilled.mul(4.2).sub(0.2)), churn), edge.mul(edge).mul(under.z.mul(0.5).add(0.5)));
+      cover.assign(max(cover, sat(strength.mul(U.shoreFoam).mul(patchy.mul(0.6).add(0.7)))));
+      solid = sat(max(sat(spilled.mul(4.2).sub(0.2)), churn).mul(U.shoreFoam).mul(patchy.mul(0.7).add(0.65))).toVar();
+      if (opts.debug === 'shore') return vec4(spilled, churn, under.z, 1);
+    }
+    // (broken into drifts and holes a few metres across, as churned foam is)
+    if (local) cover.assign(max(cover, localAt(rest).w.mul(U.localFoam).mul(patchy.mul(0.75).add(0.45))));
+    const thick = max(sat(cover.mul(1.15).sub(lace.oneMinus().mul(1.25)).mul(1.8)), solid.mul(lace.mul(0.45).add(0.55))).toVar();
     const foam = thick.mul(thick.mul(0.55).add(0.45)).mul(U.foamAmount).toVar();
     const foamLit = vec3(U.foamColor).mul(lace.mul(0.5).add(0.5)).mul(E.mul(nl.mul(0.75).add(0.25)).add(skyAverage.mul(Math.PI))).div(Math.PI);
     const lit = mix(sea, foamLit, foam).toVar();
@@ -309,6 +379,9 @@ export function makeSurface(world, { N, cascades, U, opts }) {
     m.positionNode = vtx.position;
     m.outputNode = shadeGraph(v, field);
     m.normalNode = cameraViewMatrix.transformDirection(normalize(vec3(field.x.negate(), 1, field.y.negate())));
+    // A mark for a finishing chain that draws the scene with a `metalrough` attachment (src/post.js): the sea writes 1
+    // into its blue, which every other surface leaves at 0, so ambient occlusion can leave the open water out.
+    m.mrtNode = THREE.mrt({ output: THREE.output, metalrough: vec4(0, 0.1, 1, 1) });
     m.fog = false;
     m.name = ring ? 'ocean_rings' : 'ocean_centre';
     return m;
@@ -326,8 +399,10 @@ export function makeSurface(world, { N, cascades, U, opts }) {
     group.add(mesh);
   }
   const triangles = centre.geometry.index.count / 3 + rings.geometry.index.count / 3 * (opts.levels - 1);
+  // the sky's light on a level surface (irradiance), for whatever else the sea draws
+  const skyIrradiance = (mirror ? pmremTexture(mirror.texture, vec3(0, 1, 0), float(1)) : skyBehind(vec3(0, 1, 0))).mul(Math.PI);
   return {
-    group, centre, rings, triangles, cellSize, lightDir, lightColor, refreshMirror,
+    group, centre, rings, triangles, cellSize, lightDir, lightColor, refreshMirror, skyIrradiance,
     dispose() {
       group.removeFromParent();
       for (const mesh of [centre, rings]) { mesh.geometry.dispose(); mesh.material.dispose(); }
@@ -361,7 +436,7 @@ function gridGeometry(H, hole) {
 
 // A tiling cellular texture for foam: bright along the walls between cells, dark in their middles, at two sizes.
 // Foam coverage is compared against it, so thinning foam opens into lace along the walls instead of fading evenly.
-function laceTexture(size = 256) {
+export function laceTexture(size = 256) {
   let seed = 1234567;
   const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const layer = (cells) => {

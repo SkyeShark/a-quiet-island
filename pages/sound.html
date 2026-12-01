@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Quiet Island: the sound</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #191919; --ink2: #666; --grid: #e6e6e6; --bg: #ffffff; --a: #1757ac; --b: #f47230; --c: #00b894; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+  main { max-width: 1840px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 0 0 10px; color: var(--ink2); }
+  canvas { display: block; width: 100%; height: auto; border: 1px solid var(--grid); }
+  pre { font-size: 12px; white-space: pre-wrap; color: var(--ink2); }
+</style>
+</head>
+<body>
+<main>
+<h1>The sound, checked in this browser</h1>
+<p id="line">decoding the sound and rendering it offline...</p>
+<canvas id="plot" width="1800" height="760"></canvas>
+<pre id="out"></pre>
+</main>
+<script type="module">
+// A test of src/sound/index.js with the real files: decode them, run the player offline through a whole wake and
+// settle, and check that the loops loop, the crossfade is a straight mix of two sample-aligned beds, and every
+// one-shot lands where and as loud as it was asked. Then a real AudioContext, if this browser lets one run.
+import { makeSound } from '../src/sound/index.js';
+
+const SR = 48000, T = 100;
+const line = (s) => { document.getElementById('line').textContent = s; };
+const db = (x) => 10 * Math.log10(x + 1e-30);
+
+// one offline run of the player: `moves` are [seconds, mode] and `shots` [seconds, name, take, pan]
+async function run({ first = null, moves = [], shots = [] }) {
+  const ctx = new OfflineAudioContext(2, SR * T, SR);
+  const sound = makeSound();
+  if (first) sound.to(first);
+  const t0 = performance.now();
+  await sound.start({ context: ctx, output: ctx.destination });
+  const decodeSeconds = (performance.now() - t0) / 1000;
+  const G = new Float32Array(T * 100).fill(first === 'awake' ? 1 : 0);    // the awake share, every 10 ms
+  const fill = () => { for (let i = Math.floor(ctx.currentTime * 100); i < G.length; i++) G[i] = sound.share(i / 100); };
+  fill();
+  for (const [t, mode] of moves) ctx.suspend(t).then(() => { sound.to(mode); fill(); ctx.resume(); });
+  const played = shots.map(([t, name, take, pan]) => sound.play(name, { when: t, take, pan }));
+  const buf = await ctx.startRendering();
+  return { buf, G, played, meta: sound.meta, format: sound.format, decodeSeconds };
+}
+
+function rmsCurve(buf, hop = 0.1) {
+  const L = buf.getChannelData(0), R = buf.getChannelData(1), k = Math.round(hop * SR), out = [];
+  for (let i = 0; i + k <= L.length; i += k) { let s = 0; for (let j = i; j < i + k; j++) s += L[j] * L[j] + R[j] * R[j]; out.push(db(s / (2 * k))); }
+  return out;
+}
+
+async function main() {
+  const t0 = performance.now();
+  const moves = [[20, 'waking'], [31, 'awake'], [60, 'settling'], [71, 'asleep']];
+  const shots = [[19.5, 'touch', 1, -0.4], [24.0, 'rise', 1, 0], [29.2, 'arm', 1, 0.5], [29.7, 'arm', 2, -0.6], [31.0, 'arm', 3, 0.3], [31.9, 'arm', 4, -0.2],
+    [40.0, 'touch', 3, 0.6], [45.0, 'bird', 2, -0.7], [63.6, 'sink', 1, -0.2], [64.4, 'sink', 2, 0.4], [65.3, 'sink', 3, -0.5], [66.5, 'sink', 4, 0.5], [80.0, 'bird', 7, 0.6]];
+  const A = await run({}), B = await run({ first: 'awake' });
+  const D = await run({ moves }), C = await run({ moves, shots });
+  const r = { browser: navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0] ?? navigator.userAgent, format: A.format, decodeSeconds: +A.decodeSeconds.toFixed(2) };
+
+  // what was decoded, against sound.json
+  const m = A.meta, f = A.format;
+  r.files = { loops: Object.fromEntries(Object.entries(m.loops).map(([n, e]) => [n, { loopStart: e[f].loopStart, loopEnd: e[f].loopEnd }])),
+    shots: Object.fromEntries(Object.entries(m.shots).map(([n, e]) => [n, e[f].takes.length])) };
+
+  // 1. the loop loops: the asleep bed 72 s on is the same signal (after the first fade-in), and nothing jumps at the wrap
+  const n72 = m.loopSamples, a0 = A.buf.getChannelData(0), a1 = A.buf.getChannelData(1), start = Math.round(0.1 * SR);
+  let se = 0, ss = 0;
+  for (let i = start + 5 * SR; i < start + 25 * SR; i++) { const e0 = a0[i + n72] - a0[i], e1 = a1[i + n72] - a1[i]; se += e0 * e0 + e1 * e1; ss += a0[i] * a0[i] + a1[i] * a1[i]; }
+  r.loopRepeatResidualDb = +db(se / ss).toFixed(1);
+  const wrap = start + n72;
+  let stepWrap = 0, steps = [];
+  for (let i = wrap - 2; i <= wrap + 2; i++) stepWrap = Math.max(stepWrap, Math.abs(a0[i] - a0[i - 1]), Math.abs(a1[i] - a1[i - 1]));
+  for (let i = start + 5 * SR; i < start + 65 * SR; i += 7) steps.push(Math.max(Math.abs(a0[i] - a0[i - 1]), Math.abs(a1[i] - a1[i - 1])));
+  steps.sort((x, y) => x - y);
+  r.stepAtWrapDb = +(20 * Math.log10(stepWrap + 1e-12)).toFixed(1);
+  r.stepsInsideP999Db = +(20 * Math.log10(steps[Math.floor(steps.length * 0.999)] + 1e-12)).toFixed(1);
+
+  // 2. the crossfade is a straight mix of the two beds: D = (1 - g) A + g B, sample by sample
+  const d0 = D.buf.getChannelData(0), d1 = D.buf.getChannelData(1), b0 = B.buf.getChannelData(0), b1 = B.buf.getChannelData(1);
+  let re = 0, rs = 0, worst = 0;
+  for (let i = start + 3 * SR; i < SR * (T - 1); i++) {
+    const u = i / SR * 100, k = Math.min(D.G.length - 2, Math.floor(u)), g = D.G[k] + (D.G[k + 1] - D.G[k]) * (u - k);
+    const e0 = d0[i] - ((1 - g) * a0[i] + g * b0[i]), e1 = d1[i] - ((1 - g) * a1[i] + g * b1[i]);
+    re += e0 * e0 + e1 * e1; rs += d0[i] * d0[i] + d1[i] * d1[i];
+    worst = Math.max(worst, Math.abs(e0), Math.abs(e1));
+  }
+  r.crossfadeResidualDb = +db(re / rs).toFixed(1);
+  r.crossfadeWorstSampleDb = +(20 * Math.log10(worst + 1e-12)).toFixed(1);
+  r.share = { at20: +D.G[2000].toFixed(3), at24: +D.G[2400].toFixed(3), at28: +D.G[2800].toFixed(3), at32: +D.G[3200].toFixed(3), at62: +D.G[6200].toFixed(3), at66: +D.G[6600].toFixed(3), at72: +D.G[7200].toFixed(3) };
+  const lev = rmsCurve(A.buf), levB = rmsCurve(B.buf), levD = rmsCurve(D.buf);
+  const mean = (arr, a, b) => db(arr.slice(a * 10, b * 10).reduce((s, v) => s + 10 ** (v / 10), 0) / ((b - a) * 10));
+  r.bedLevelDb = { asleep_10_19: +mean(lev, 10, 19).toFixed(2), awake_10_19: +mean(levB, 10, 19).toFixed(2), sequence_10_19: +mean(levD, 10, 19).toFixed(2), sequence_40_58: +mean(levD, 40, 58).toFixed(2), sequence_80_98: +mean(levD, 80, 98).toFixed(2) };
+
+  // 3. every one-shot: C - D is the one-shots alone; each must start where it was asked and carry its take's energy
+  const c0 = C.buf.getChannelData(0), c1 = C.buf.getChannelData(1);
+  r.shots = shots.map(([t, name, take], i) => {
+    const p = C.played[i];
+    if (!p) return { name, take, played: false };
+    const a = Math.round(p.at * SR), b = Math.min(c0.length, a + Math.round(p.seconds * SR));
+    let e = 0, pre = 0, first = -1;
+    for (let j = a; j < b; j++) { const x0 = c0[j] - d0[j], x1 = c1[j] - d1[j]; e += x0 * x0 + x1 * x1; if (first < 0 && Math.abs(x0) + Math.abs(x1) > 1e-6) first = j; }
+    for (let j = Math.max(0, a - SR / 10); j < a; j++) { const x0 = c0[j] - d0[j], x1 = c1[j] - d1[j]; pre += x0 * x0 + x1 * x1; }
+    return { name, take: p.take, at: +p.at.toFixed(3), seconds: +p.seconds.toFixed(2), energyDb: +db(e / (b - a)).toFixed(1), firstSoundMs: first < 0 ? null : +((first - a) / SR * 1000).toFixed(1), beforeItDb: +db(pre).toFixed(0) };
+  });
+
+  // 4. a real AudioContext in this browser
+  try {
+    const ac = new AudioContext({ latencyHint: 'playback' });
+    if (ac.state !== 'running') await Promise.race([ac.resume(), new Promise((res) => setTimeout(res, 1500))]);
+    r.realtime = { state: ac.state, sampleRate: ac.sampleRate };
+    if (ac.state === 'running') {
+      const s = makeSound(), out = ac.createGain();
+      out.gain.value = 0.001; out.connect(ac.destination);
+      const t1 = ac.currentTime;
+      await s.start({ context: ac, output: out });
+      s.to('waking'); s.play('touch', { pan: 0.3 }); s.update(0.016);
+      await new Promise((res) => setTimeout(res, 2500));
+      r.realtime.advancedSeconds = +(ac.currentTime - t1).toFixed(2);
+      r.realtime.ready = s.ready; r.realtime.share = +s.share().toFixed(3);
+      await ac.close();
+    }
+  } catch (e) { r.realtime = { error: String(e && e.message || e) }; }
+  r.seconds = +((performance.now() - t0) / 1000).toFixed(1);
+
+  draw(lev, levB, levD, D.G, shots, r);
+  document.getElementById('out').textContent = JSON.stringify(r, null, 1);
+  line(`checked in ${r.seconds} s: loop repeat ${r.loopRepeatResidualDb} dB, crossfade residual ${r.crossfadeResidualDb} dB, ${r.shots.filter((s) => s.played !== false).length} one-shots played`);
+  window.__sfp = { ready: true, stats: () => r };
+}
+
+function draw(lev, levB, levD, G, shots, r) {
+  const cv = document.getElementById('plot'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
+  const L = 70, R = 20, top = 40, h = H - top - 60, x = (t) => L + (t / T) * (W - L - R), y = (v) => top + h * (1 - (v + 70) / 50);
+  c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#e6e6e6'; c.lineWidth = 1; c.font = '13px system-ui'; c.fillStyle = '#666';
+  for (let v = -70; v <= -20; v += 10) { c.beginPath(); c.moveTo(L, y(v)); c.lineTo(W - R, y(v)); c.stroke(); c.fillText(`${v} dB`, 8, y(v) + 4); }
+  for (let t = 0; t <= T; t += 10) { c.beginPath(); c.moveTo(x(t), top); c.lineTo(x(t), top + h); c.stroke(); c.fillText(`${t} s`, x(t) - 10, top + h + 18); }
+  const curve = (arr, col, w) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); arr.forEach((v, i) => { const X = x(i / 10), Y = y(Math.max(-70, v)); i ? c.lineTo(X, Y) : c.moveTo(X, Y); }); c.stroke(); };
+  curve(lev, '#9dc8f7', 1.5); curve(levB, '#f7b48f', 1.5); curve(levD, '#1757ac', 2.2);
+  c.strokeStyle = '#00b894'; c.lineWidth = 2.5; c.beginPath();
+  for (let i = 0; i < G.length; i += 5) { const X = x(i / 100), Y = top + h * (1 - G[i]) ; i ? c.lineTo(X, Y) : c.moveTo(X, Y); }
+  c.stroke();
+  c.fillStyle = '#191919';
+  for (const [t, name] of shots) { c.fillRect(x(t) - 1, top + h + 26, 2, 10); c.fillText(name, x(t) + 3, top + h + 36); }
+  c.font = 'bold 15px system-ui'; c.fillStyle = '#191919';
+  c.fillText('level of the ambience (100 ms RMS): pale blue asleep alone, pale orange awake alone, dark blue the run through a wake and a settle; green the awake share (0 at the bottom, 1 at the top)', L, 24);
+}
+
+main().catch((e) => { console.error(e); line(String(e && e.stack || e)); window.__sfp = { ready: false, error: String(e && e.stack || e) }; });
+</script>
+</body>
+</html>

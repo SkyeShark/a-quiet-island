@@ -73,7 +73,8 @@ It needs a browser with WebGPU (Chrome or Edge, Safari 26). Sound starts with yo
 - `tools/look.mjs` opens a page in headless Chrome and saves stills; every request is answered from disk (this
   folder, an eidoverse-video checkout and a SeedThree checkout found beside it), so nothing is served.
 - `tools/card_test.mjs` runs the published player inside a frame with the limits a post's card has.
-- `tools/pack_assets.mjs` brings the parts' exports into `assets/`.
+- `assets/` holds what the parts' own tools exported, packed for the page (the terrain tool's island, the baked
+  trees); it is not committed, since `site/` carries every file of it the page loads.
 
 ## Putting a playable in a post
 

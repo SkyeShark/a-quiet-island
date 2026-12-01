@@ -11,10 +11,14 @@
 import * as WEBGPU from 'three';
 import * as TSL from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 export const THREE = Object.assign({}, WEBGPU, TSL);
 globalThis.THREE = THREE;
-globalThis.GLTFLoader = GLTFLoader;
+// every loader the engine's modules make can read meshopt-compressed models (the piece's lighter copies)
+globalThis.GLTFLoader = class extends GLTFLoader {
+  constructor(manager) { super(manager); this.setMeshoptDecoder(MeshoptDecoder); }
+};
 globalThis.EANPA_NO_MRT = true;          // a forward renderer: the sky's materials write colour only
 globalThis.ASSETS ??= {};
 

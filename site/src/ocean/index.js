@@ -11,44 +11,50 @@
 //                                        textures (a few frames old); from a sum of the strongest waves until the
 //                                        first copy has arrived
 //   ocean.setWhitecaps(factor, hold)     more or less foam than the wind alone gives; how fast foam lets go (per second)
+//   ocean.setDepth({ island, kraken })   the depth layer: the bottom where the piece's bodies are (below)
+//   ocean.addLocal({ kraken })           the local layer: bodies that cross the surface (below)
+//   ocean.touch(point, strength)         a push on the sea at a world point: a ring that spreads and fades
 //   ocean.uniforms                       the look: colours, foam, glints, haze, choppiness (TSL uniform nodes; set .value)
 //   ocean.tiers, ocean.tier              the quality tiers and the one in use
 //   ocean.describe()                     the sea in numbers: significant heights, peak period, slope variance
 //   ocean.group                          what was added to the scene
 //   ocean.dispose()
 //
-// How it is made: spectrum.js (the wave model), cascades.js (the transforms), surface.js (mesh and shading).
+// How it is made: spectrum.js (the wave model), cascades.js (the transforms), surface.js (mesh and shading), bed.js
+// (the depth layer), local.js (the local layer), veil.js (water pouring off what comes out of the sea).
 //
-// Two layers are designed for and not built. Both are textures anchored in the world (a centre and a size in metres,
-// fading out at their rim), so they sit where the piece's action is and cost nothing elsewhere:
+// Two layers know about the bodies in the sea. Both are textures anchored in the world, so they sit where the piece's
+// action is and cost nothing elsewhere.
 //
-//   local layer   addLocal({ texture, centre: [x, z], size })
-//       An RGBA half-float texture the piece draws each frame: rgb = extra displacement in metres (x, up, z) of the
-//       still-water point under each texel, a = extra foam cover 0..1. Bodies breaking the surface and a slowly
-//       heaving island write into it (splats, rings, a wake).
-//       Where it joins: surface.js vertexGraph adds rgb to `move` (the sum of the patches' displacement);
-//       fieldGraph adds the layer's own slope (finite differences of its height) to `slope` and its `a` to `held`
-//       (as a negative fold measure, so the foam shading and the lace treat it like any other foam).
-//       heightAt adds its height too, read from the same texture's last readback.
+//   depth layer   setDepth({ island, kraken }), or setDepth({ beds: [...] }) with bed.js's own sources; null clears it
+//       The bottom under the water: the island's ground (island.heightAt over the square island.meta describes, in
+//       the island group's frame) and the animal's head and mantle (kraken.measures.back, a grid in the frame of
+//       kraken.mount, which is the world's at rest), redrawn every frame where their objects carry them now.
+//       Over it each wave band is damped where the water is shallower than a quarter of its length (the swell keeps
+//       its rise and fall, so the water's edge breathes up and down the rock), the water takes the colour of the
+//       bottom through the water's own absorption, and a band of foam lies at the water's edge, wider and whiter
+//       after each surge. Bottom that comes out of the water after being under it sheds water for a few seconds.
 //
-//   depth layer   setDepth({ texture, centre: [x, z], size })
-//       One channel: the depth of the bottom below the still sea in metres (the island's skirt, the creature under
-//       the surface), drawn once from above or as things move.
-//       Where it joins: shadeGraph mixes `body` toward the bottom's lit colour by exp(-2 depth / k) per channel
-//       (shallow water turns pale and green); `cover` gains foam where depth is less than about one local wave
-//       height (a shore line that breathes with the swell); vertexGraph scales each band's displacement down where
-//       depth is under half that band's shortest wavelength, so waves die against the shore instead of cutting
-//       through it.
+//   local layer   addLocal({ kraken }), or addLocal({ bodies: (list, dt) => ... }) for other bodies
+//       A small sea of its own over a window round the action (local.js): where each arm of the animal crosses the
+//       surface it wears a collar of piled water and foam, throws rings in the swell, a bow wave and a wake when it
+//       moves, and a heave of water and foam when it comes up or goes under; the bottom of the depth layer rising
+//       under the water lifts it (the head breaking the surface); a touch makes a ring. Its height, sway and foam are
+//       added to the open sea's.
 import { THREE } from '../world.js';
 import { parameterBlock, bandMoments, strongestWaves, omega, psi, gauss, loopOmega, LOOP_SECONDS } from './spectrum.js';
 import { makeCascades, makeReader, readPatch } from './cascades.js';
 import { makeSurface, latticeAt } from './surface.js';
+import { makeBed } from './bed.js';
+import { makeLocal, MAX_BODIES } from './local.js';
+import { makeVeil } from './veil.js';
 
 // A tier: the patch size N, how many waves the shortest (nHi) and longest (nLo, one entry per band) wavelength of a
-// band fit across its patch, the mesh (quads across a ring, rings, the innermost quad in metres), texture filtering.
+// band fit across its patch, the mesh (quads across a ring, rings, the innermost quad in metres), texture filtering,
+// the depth layer's texels across its window, the local layer's cells across and their size (metres).
 export const TIERS = {
-  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8 },
-  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4 },
+  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, local: 512, localCell: 1.5 },
+  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, local: 256, localCell: 3 },
 };
 
 const DEFAULTS = {
@@ -103,7 +109,7 @@ export async function makeOcean(world, options = {}) {
     choppy: uniform(opts.choppy),
     foamRecover: uniform(0),
     subVariance: uniform(0.004),                                  // slope variance of the ripples below the last band
-    envClamp: uniform(6),                                         // the sun's own disc is the key light's job, not the mirror's
+    envClamp: uniform(3),                                         // the mirror at most this many times the sky's own colour there (the sun is the glitter's)
     waterColor: uniform(new THREE.Color(0.0045, 0.019, 0.030)),   // what deep water returns of the light that enters it
     scatterColor: uniform(new THREE.Color(0.010, 0.060, 0.055)),  // the green of light passed through a crest
     crestHeight: uniform(0.5), crestGlow: uniform(3), bodyGlow: uniform(0.08),   // light through backlit crests; a little of it everywhere
@@ -117,6 +123,12 @@ export async function makeOcean(world, options = {}) {
     meshOffset: uniform(new THREE.Vector2(0, 0)),                 // moves the rings' middle off the camera (the picture must not change: a check)
     hazeLength: uniform(24000),                                   // metres of air that fade the sea by 1 / e
     earthRadius: uniform(7.4e6),                                  // with the usual allowance for refraction
+    // over a shallow bottom: metres of water over which red, green and blue fall to 1 / e (each way); the bottom's
+    // albedo, rock and skin; how much foam the water's edge and the bodies in the sea make
+    shallowReach: uniform(new THREE.Vector3(1.6, 5.0, 2.6)),     // coastal water: green carries furthest
+    rockColor: uniform(new THREE.Color(0.14, 0.12, 0.08)),       // wet granite under weed and barnacle
+    skinColor: uniform(new THREE.Color(0.17, 0.07, 0.045)),      // the animal's red-brown
+    shoreFoam: uniform(1), localFoam: uniform(1),
   };
   let foamRecoverRate = 0.12;                                     // how fast the held fold measure lets go, per second
   let P = null, wavesDirty = true, now = 0;
@@ -138,9 +150,16 @@ export async function makeOcean(world, options = {}) {
   applyState();
 
   const cas = makeCascades({ N, bands, U });
-  const surface = makeSurface(world, { N, cascades: cas.cascades, U, opts: { ...tier, debug: opts.debug, cloudShadows: opts.cloudShadows } });
+  // the two layers: the bottom where the bodies are, and the water they move (both idle until they are given bodies)
+  const bed = makeBed(world, { size: tier.bed, cascades: cas.cascades });
+  const local = makeLocal(world, { N: tier.local, cell: tier.localCell, centre: opts.localCentre ?? [0, 0], U, bed });
+  // (?sea_look=foam|normal|... shows one quantity instead of the shaded sea in any page, for looking at the layers)
+  const look = opts.debug ?? world.params?.get?.('sea_look') ?? null;
+  const surface = makeSurface(world, { N, cascades: cas.cascades, U, opts: { ...tier, debug: look, cloudShadows: opts.cloudShadows }, layers: { bed, local } });
   world.scene.add(surface.group);
-  Object.assign(U, { cellSize: surface.cellSize, lightDir: surface.lightDir, lightColor: surface.lightColor });
+  Object.assign(U, { cellSize: surface.cellSize, lightDir: surface.lightDir, lightColor: surface.lightColor, skyIrradiance: surface.skyIrradiance });
+  const veil = makeVeil(world, { bed, U, size: tier.bed / 2 });
+  surface.group.add(veil.mesh);
 
   // ---- the height of the sea at a point ---------------------------------------------------------------------------------
   // The long bands carry nearly all the height. Their textures are copied back while heightAt is in use and read
@@ -196,6 +215,78 @@ export async function makeOcean(world, options = {}) {
     return read(x - first[0], z - first[2])[1];
   }
 
+  // how fast the open sea rises or falls at a point (m/s), from the swell band's strongest waves: cheap, for the rings
+  // a standing body throws
+  const seaRate = (x, z) => {
+    if (wavesDirty || !longWaves.length) waveSum(x, z, scratch);
+    const { band, waves } = longWaves[0];
+    const { taps, norm } = latticeAt(x, z, band);
+    let r = 0;
+    for (const tap of taps) {
+      if (tap.w < 1e-4) continue;
+      const ox = x + tap.ox * band.L, oz = z + tap.oz * band.L, weight = tap.w * norm;
+      for (const w of waves) { const th = w.kx * ox + w.kz * oz - w.w * now; r += weight * 2 * w.w * (w.re * Math.sin(th) + w.im * Math.cos(th)); }
+    }
+    return r;
+  };
+
+  // ---- the layers' sources ----------------------------------------------------------------------------------------------
+  // the island's ground, sampled over the square its heightfield covers (island.meta: x0, z0, side; or x_min, z_min,
+  // size_m), in the island group's frame
+  const islandBed = (island) => {
+    const m = island.meta ?? {}, n = tier.bed, size = m.side ?? m.size_m ?? 192;
+    const x0 = m.x0 ?? m.x_min ?? -size / 2, z0 = m.z0 ?? m.z_min ?? -size / 2, cell = size / n, heights = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) heights[j * n + i] = island.heightAt(x0 + (i + 0.5) * cell, z0 + (j + 0.5) * cell);
+    return { heights, nx: n, nz: n, x0, z0, cell, object: island.group, kind: 0 };
+  };
+  // the animal's head and mantle: heights on a grid of nodes in the mount's frame (the world's at rest), handed over
+  // again while the head rises on its own joints (kraken.backNow)
+  const backBed = (kraken) => {
+    const b = kraken.measures.back;
+    let head = null;
+    const refresh = kraken.backNow ? (out) => {
+      const now = kraken.motion?.head ?? 0;
+      if (head !== null && Math.abs(now - head) < 1e-3) return false;
+      head = now;
+      kraken.backNow(out);
+      return true;
+    } : null;
+    return { heights: new Float32Array(b.heights), nx: b.nx, nz: b.nz, x0: b.x0 - b.cell / 2, z0: b.z0 - b.cell / 2, cell: b.cell, object: kraken.mount, kind: 1, refresh };
+  };
+  // where each of the animal's arms crosses the surface: the posed joints (as last drawn), the crossing on each
+  // segment that passes through y = 0, the arm's thickness there, how the arm leans (the section is an ellipse), and
+  // how the arm's own flesh at the crossing moves (from the last frame)
+  const armsOf = (kraken) => {
+    const arms = kraken.arms ?? [], scale = kraken.scale ?? 1, last = arms.map(() => null);
+    return (list, dt) => arms.forEach((arm, j) => {
+      const n = arm.bones.length, pts = new Float32Array(n * 3);
+      arm.bones.forEach((b, k) => { const e = b.matrixWorld.elements; pts[k * 3] = e[12]; pts[k * 3 + 1] = e[13]; pts[k * 3 + 2] = e[14]; });
+      const prev = last[j];
+      last[j] = pts;
+      for (let k = 0; k < n - 1; k++) {
+        const y0 = pts[k * 3 + 1], y1 = pts[k * 3 + 4];
+        if ((y0 < 0) === (y1 < 0)) continue;
+        const u = y0 / (y0 - y1), at = (P, c) => P[k * 3 + c] + (P[k * 3 + 3 + c] - P[k * 3 + c]) * u;
+        const x = at(pts, 0), z = at(pts, 2);
+        const dx = pts[k * 3 + 3] - pts[k * 3], dy = y1 - y0, dz = pts[k * 3 + 5] - pts[k * 3 + 2];
+        const flat = Math.hypot(dx, dz), slope = Math.abs(dy) / (Math.hypot(dx, dy, dz) || 1);
+        const r0 = arm.radius?.[k], r1 = arm.radius?.[k + 1] ?? r0;
+        const radius = (r0 !== undefined ? r0 + (r1 - r0) * u : 0.018) * scale;
+        let v = [0, 0, 0];
+        if (prev && dt > 0) v = [(x - at(prev, 0)) / dt, -at(prev, 1) / dt, (z - at(prev, 2)) / dt];
+        if (Math.hypot(...v) > 40) v = [0, 0, 0];
+        const swell = seaRate(x, z);
+        list.push({
+          x, z, radius, along: flat > 1e-3 ? [dx / flat, dz / flat] : [1, 0], stretch: Math.min(3, 1 / Math.max(slope, 0.33)),
+          velocity: v, swell, collar: 0.35 + 1.6 * Math.max(0, swell), foam: 1.6,
+        });
+      }
+    });
+  };
+  const bodySources = [];
+  const bodyList = [];
+  let layersLive = false, lastT = null;
+
   function update(dt, t) {
     now = ((t % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS;
     const turn = now / LOOP_SECONDS, step = Math.floor(turn * 4096);
@@ -205,6 +296,18 @@ export async function makeOcean(world, options = {}) {
     const beat = now * GLINT_RATE, whole = Math.floor(beat), part = beat - whole;
     U.glintStep.value = whole;
     U.glintBlend.value = part * part * (3 - 2 * part);
+    // the layers step with the world's clock (a held clock holds them)
+    const tick = lastT === null ? 0 : Math.max(0, Math.min(t - lastT, 0.1));
+    lastT = t;
+    bed.update(renderer, tick);
+    if (layersLive) {
+      bodyList.length = 0;
+      for (const collect of bodySources) collect(bodyList, tick);
+      if (bodyList.length > MAX_BODIES) bodyList.sort((a, b) => b.radius - a.radius);
+      local.setBodies(bodyList);
+      local.update(renderer, tick);
+    }
+    veil.update(tick);
     surface.refreshMirror();
     cas.run(renderer);
     if (reader && performance.now() - lastAsked < 2000) reader.request(now);
@@ -290,6 +393,8 @@ export async function makeOcean(world, options = {}) {
   // for measurements: one band's displacement or gradient patch as Float32 RGBA, and its strongest waves
   const debug = {
     readBand: (i, which = 'disp') => readPatch(renderer, cas.cascades[i][which]),
+    readLocal: () => readPatch(renderer, local.texture),          // (dx, height, dz, foam) over the local window
+    readBed: (which = 'height') => readPatch(renderer, which === 'spill' ? bed.spillTexture : bed.texture),
     strongest: (i, count = 1) => strongestWaves(P, { N, ...bands[i] }, count),
   };
 
@@ -297,6 +402,29 @@ export async function makeOcean(world, options = {}) {
     group: surface.group, update, heightAt, check, describe, debug,
     uniforms: U, tiers: TIERS, tier: tierName, bands, state,
     triangles: surface.triangles,
+    layers: { bed, local, veil },
+    setDepth(spec) {
+      if (!spec) { bed.set(null); return api; }
+      const beds = [...(spec.beds ?? [])];
+      if (spec.island) beds.push(islandBed(spec.island));
+      if (spec.kraken?.measures?.back) beds.push(backBed(spec.kraken));
+      bed.set(beds);
+      layersLive = true;
+      return api;
+    },
+    addLocal(spec = {}) {
+      if (spec.kraken) bodySources.push(armsOf(spec.kraken));
+      if (typeof spec.bodies === 'function') bodySources.push(spec.bodies);
+      layersLive = true;
+      return api;
+    },
+    // a push on the sea (the director's tap): a hollow that rebounds into a ring; inside the local layer's window
+    touch(point, strength = 1) {
+      if (!point) return api;
+      local.touch(point.x, point.z, -4 * strength, 14);
+      layersLive = true;
+      return api;
+    },
     setWind({ dirDeg, speed } = {}) {
       if (dirDeg !== undefined) state.windDir = rad(dirDeg);
       if (speed !== undefined) state.windSpeed = speed;
@@ -318,7 +446,7 @@ export async function makeOcean(world, options = {}) {
       applyState();
       return api;
     },
-    dispose() { surface.dispose(); cas.dispose(); reader?.dispose(); },
+    dispose() { surface.dispose(); cas.dispose(); reader?.dispose(); bed.dispose(); local.dispose(); veil.dispose(); },
   };
   return api;
 }

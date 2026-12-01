@@ -15,10 +15,35 @@
 import { THREE } from '../world.js';
 import { WGSL_GAUSS, WGSL_OMEGA, WGSL_PSI, WGSL_HKT } from './spectrum.js';
 
+// Every butterfly stage of an in-place radix-2 transform of length 2^LOG over workgroup arrays of vec4 (each vec4 is
+// two complex numbers), the input loaded in bit-reversed order. Invocation i owns one butterfly per stage. sign +1 is
+// the inverse transform (e^{+i...}, no 1/N), -1 the forward one. Used inside a compute Fn.
+export function butterflies(arrays, i, LOG, sign = 1) {
+  const { uint, float, cos, sin, vec4, workgroupBarrier } = THREE;
+  for (let s = 1; s <= LOG; s++) {
+    const half = 1 << (s - 1);
+    const j = i.bitAnd(uint(half - 1));
+    const i0 = i.shiftRight(uint(s - 1)).shiftLeft(uint(s)).add(j).toVar();
+    const i1 = i0.add(uint(half)).toVar();
+    const ang = float(j).mul(sign * Math.PI / half);
+    const wr = cos(ang).toVar(), wi = sin(ang).toVar();
+    for (const A of arrays) {
+      const u = A.element(i0).toVar(), v = A.element(i1).toVar();
+      const t = vec4(
+        v.x.mul(wr).sub(v.y.mul(wi)), v.x.mul(wi).add(v.y.mul(wr)),
+        v.z.mul(wr).sub(v.w.mul(wi)), v.z.mul(wi).add(v.w.mul(wr)),
+      ).toVar();
+      A.element(i0).assign(u.add(t));
+      A.element(i1).assign(u.sub(t));
+    }
+    workgroupBarrier();
+  }
+}
+
 export function makeCascades({ N, bands, U }) {
   const {
     Fn, wgslFn, workgroupArray, workgroupBarrier, workgroupId, invocationLocalIndex, instancedArray, textureStore,
-    float, int, uint, uvec2, vec4, cos, sin, sqrt, max, min, uniform,
+    float, int, uint, uvec2, vec4, sqrt, max, min, uniform,
   } = THREE;
   const LOG = Math.log2(N), HALF = N / 2;
   if (!Number.isInteger(LOG) || N < 16 || N > 512) throw new Error(`ocean: patch size ${N} is not a power of two between 16 and 512`);
@@ -26,29 +51,7 @@ export function makeCascades({ N, bands, U }) {
   const fGauss = wgslFn(WGSL_GAUSS), fOmega = wgslFn(WGSL_OMEGA), fPsi = wgslFn(WGSL_PSI);
   const fHkt = wgslFn(WGSL_HKT, [fGauss, fOmega, fPsi]);
   const fBitrev = wgslFn(`fn oceanBitrev(x: u32) -> u32 { return reverseBits(x) >> ${32 - LOG}u; }`);
-
-  // every butterfly stage of an in-place radix-2 inverse transform over the workgroup's arrays; invocation i owns
-  // one butterfly per stage
-  const stages = (arrays, i) => {
-    for (let s = 1; s <= LOG; s++) {
-      const half = 1 << (s - 1);
-      const j = i.bitAnd(uint(half - 1));
-      const i0 = i.shiftRight(uint(s - 1)).shiftLeft(uint(s)).add(j).toVar();
-      const i1 = i0.add(uint(half)).toVar();
-      const ang = float(j).mul(Math.PI / half);
-      const wr = cos(ang).toVar(), wi = sin(ang).toVar();
-      for (const A of arrays) {
-        const u = A.element(i0).toVar(), v = A.element(i1).toVar();
-        const t = vec4(
-          v.x.mul(wr).sub(v.y.mul(wi)), v.x.mul(wi).add(v.y.mul(wr)),
-          v.z.mul(wr).sub(v.w.mul(wi)), v.z.mul(wi).add(v.w.mul(wr)),
-        ).toVar();
-        A.element(i0).assign(u.add(t));
-        A.element(i1).assign(u.sub(t));
-      }
-      workgroupBarrier();
-    }
-  };
+  const stages = (arrays, i) => butterflies(arrays, i, LOG, 1);
 
   const texture = (name) => {
     const t = new THREE.StorageTexture(N, N);

@@ -30,22 +30,28 @@ function noise(x, z, seed) {
 
 /**
  * The ground, read into a grid.
- * @param {object} o  { heightAt(x, z), mask(x, z) -> 0..1, bounds: { minX, maxX, minZ, maxZ }, windDeg, cell = 2 }
+ * @param {object} o  { heightAt(x, z), masks: { <layer>: (x, z) -> 0..1 } (or one `mask` for every layer),
+ *   bounds: { minX, maxX, minZ, maxZ }, windDeg, cell = 1 }
  *   windDeg: the heading the prevailing wind blows toward, degrees from +X toward +Z
- * @returns {{ at(x, z) -> { h, mask, slope, wind, hollow }, hMax, extent, bounds }}
- *   slope: rise over run; wind: -1 (lee slope) .. 1 (faces the wind); hollow: -1 (crest) .. 1 (hollow)
+ * @returns {{ at(x, z, layer) -> { h, mask, slope, wind, hollow, upwind }, hMax, extent, bounds }}
+ *   mask: that layer's; slope: rise over run; wind: -1 (lee slope) .. 1 (faces the wind); hollow: -1 (crest) .. 1
+ *   (hollow); upwind: -1 (the lee shore) .. 1 (the weather shore), how far along the wind's axis a spot lies
  */
-export function readGround({ heightAt, mask = () => 1, bounds, windDeg = 0, cell = 2 }) {
+export function readGround({ heightAt, masks, mask = () => 1, bounds, windDeg = 0, cell = 1 }) {
   const { minX, maxX, minZ, maxZ } = bounds;
   const nx = Math.max(2, Math.ceil((maxX - minX) / cell) + 1), nz = Math.max(2, Math.ceil((maxZ - minZ) / cell) + 1);
-  const H = new Float32Array(nx * nz), M = new Float32Array(nx * nz);
+  const H = new Float32Array(nx * nz);
+  const named = Object.entries(masks ?? { mask });
+  const M = Object.fromEntries(named.map(([k]) => [k, new Float32Array(nx * nz)]));
   let hMax = 0;
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = minX + i * cell, z = minZ + j * cell;
     const h = heightAt(x, z);
-    H[j * nx + i] = h; M[j * nx + i] = clamp(mask(x, z));
+    H[j * nx + i] = h;
+    for (const [k, f] of named) M[k][j * nx + i] = clamp(f(x, z));
     if (h > hMax) hMax = h;
   }
+  const first = named[0][0];
   const at2 = (A, i, j) => A[clamp(j, 0, nz - 1) * nx + clamp(i, 0, nx - 1)];
   const bil = (A, x, z) => {
     const gx = clamp((x - minX) / cell, 0, nx - 1.001), gz = clamp((z - minZ) / cell, 0, nz - 1.001);
@@ -54,28 +60,36 @@ export function readGround({ heightAt, mask = () => 1, bounds, windDeg = 0, cell
   };
   const wa = (windDeg * Math.PI) / 180, wx = Math.cos(wa), wz = Math.sin(wa);
   const ring = 8; // metres: the neighbourhood a hollow or a crest is judged against
+  const extent = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minZ), Math.abs(maxZ));
+  // how far along the wind's axis the land reaches each way, for `upwind`
+  const reach = Math.max(1, Math.abs(wx) * Math.max(-minX, maxX) + Math.abs(wz) * Math.max(-minZ, maxZ));
   return {
-    hMax, bounds, extent: Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minZ), Math.abs(maxZ)),
+    hMax, bounds, extent,
     height: (x, z) => bil(H, x, z),
-    at(x, z) {
+    at(x, z, layer = first) {
       const h = bil(H, x, z);
-      const gx = (bil(H, x + cell, z) - bil(H, x - cell, z)) / (2 * cell), gz = (bil(H, x, z + cell) - bil(H, x, z - cell)) / (2 * cell);
+      const s = Math.max(cell, 1.5);
+      const gx = (bil(H, x + s, z) - bil(H, x - s, z)) / (2 * s), gz = (bil(H, x, z + s) - bil(H, x, z - s)) / (2 * s);
       const slope = Math.hypot(gx, gz);
       // ground that rises along the wind faces it
       const wind = clamp((gx * wx + gz * wz) / 0.45, -1, 1);
       let around = 0;
       for (let k = 0; k < 8; k++) around += bil(H, x + Math.cos(k * Math.PI / 4) * ring, z + Math.sin(k * Math.PI / 4) * ring);
       const hollow = clamp((around / 8 - h) / 2.5, -1, 1);
-      return { h, mask: bil(M, x, z), slope, wind, hollow };
+      const upwind = clamp(-(x * wx + z * wz) / reach, -1, 1);
+      return { h, mask: bil(M[layer] ?? M[first], x, z), slope, wind, hollow, upwind };
     },
   };
 }
 
-/** How exposed a spot is, -1 (sheltered) .. 1 (the full wind): crests, windward slopes, the high ground, the shore. */
+/**
+ * How exposed a spot is, -1 (sheltered) .. 1 (the full wind): crests, windward slopes, the high ground, the shore, and
+ * the weather side of the island.
+ */
 export function exposure(g, hMax) {
   const high = hMax > 0 ? g.h / hMax : 0;
-  const shore = 1 - smooth(1.5, 6, g.h);
-  return clamp(0.55 * g.wind - 0.6 * g.hollow + 0.5 * (high - 0.45) + 0.5 * shore, -1, 1);
+  const shore = 1 - smooth(1.5, 5, g.h);
+  return clamp(0.5 * g.wind - 0.55 * g.hollow + 0.4 * (high - 0.45) + 0.45 * shore + 0.55 * Math.max(0, g.upwind ?? 0) - 0.15, -1, 1);
 }
 
 /**
@@ -90,6 +104,8 @@ export function exposure(g, hMax) {
  * @param {Array<{x, z, r}>} [o.keepOff]  trunks and the like: no plant within r of them
  * @param {number} [o.sink=0.25] how far a base sits under the ground, times its scale
  * @param {number} o.windDeg     the prevailing wind's heading (flagged kinds face it)
+ * @param {string} [o.layer]     which of the ground's masks this layer reads
+ * @param {number} [o.lowerUpwind=0]  how much smaller its plants grow at the weather shore (a share of their size)
  * @param {number} o.seed
  * @returns SeedThree's scatter: { data, count, perSpecies, tiles, ... }, plus `plants` [{ x, y, z, s, yaw, kind, r }]
  */
@@ -97,9 +113,10 @@ export function scatterLayer(o) {
   const { ground, cover, target } = o;
   const seed = (o.seed ?? 1) | 0;
   const b = ground.bounds;
+  if (!o.kinds.length || !(target > 0)) return packScatter([], o.kinds, { tileSize: 2 * ground.extent }, seed);
   const coverAt = (x, z) => {
     if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return 0;
-    const g = ground.at(x, z);
+    const g = ground.at(x, z, o.layer);
     if (g.mask <= 0) return 0;
     return clamp(cover(x, z, g, exposure(g, ground.hMax)) * g.mask);
   };
@@ -135,7 +152,7 @@ function scatterOnce(o, coverAt, spacing, seed) {
   for (let t = 0; t < sc.count; t++) {
     const p = t * STRIDE;
     const x = d[p], z = d[p + 2];
-    const g = ground.at(x, z), e = exposure(g, ground.hMax);
+    const g = ground.at(x, z, o.layer), e = exposure(g, ground.hMax);
     const id = Math.round(x * 131) ^ Math.round(z * 137);
     let sum = 0;
     const w = kinds.map((k) => {
@@ -148,10 +165,10 @@ function scatterOnce(o, coverAt, spacing, seed) {
     let pick = hash3(id, seed, 11) * sum, kind = 0;
     for (; kind < kinds.length - 1; kind++) { pick -= w[kind]; if (pick < 0) break; }
     const k = kinds[kind];
-    // smaller where the wind is, larger in shelter
+    // smaller where the wind is, larger in shelter; and the wood stands lower toward the weather shore
     const sr = k.scale ?? [0.85, 1.15];
     const size = clamp(hash3(id, seed, 12) * 0.7 + 0.3 * (0.5 - 0.5 * e));
-    const s = sr[0] + (sr[1] - sr[0]) * size;
+    const s = (sr[0] + (sr[1] - sr[0]) * size) * (1 - (o.lowerUpwind ?? 0) * Math.max(0, g.upwind));
     const yaw = k.flagged ? windYaw + (hash3(id, seed, 13) - 0.5) * 0.5 : hash3(id, seed, 13) * Math.PI * 2;
     // the base goes under the ground by `sink`, and by what a slope would otherwise leave bare on its downhill side
     const y = g.h - (sink + g.slope * (k.footRadius ?? 0)) * s;

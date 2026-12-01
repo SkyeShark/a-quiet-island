@@ -1,87 +1,76 @@
-// The forest's test page (pages/forest.html): the planted stand on a stand-in island, or one design alone.
+// The forest's test page (pages/forest.html): the forest planted on the island, one design alone, or the bake.
 //
-//   ?view=stand             the stand on an analytic island of the piece's size (a test aid: the real ground is the island's)
-//   ?view=species&d=pineOld one individual at the origin, as SeedThree's own ladder; &level=auto|LOD0|LOD1|LOD2|BB  &dist=25
-//   ?view=empty             the stand-in island alone, to know what the forest adds to a frame
-//   ?seed= ?trees= ?shrubs= ?heath= ?quality=high|low ?cardres=512 ?fullcards=0|1 ?crossed=0|1 (the card rung, over the quality's)
-//   ?wind=0.5 ?winddir=20 ?windspeed=1      the wind; ?prevailing=20 the wind that shaped the trees
-//   ?shadow=0               no sun shadow  ?shadowmap=4096    ?post=0  without the piece's finishing chain (src/post.js)
-//   ?lift=4 ?turn=30 ?breathe=1             move what carries the forest, to see it follow
-//   ?assets=<url>&assetsext=webp            read the species' maps from another copy (the published build's)
+//   ?view=island            the island (src/island/) with the forest planted from its cover masks (the default)
+//   ?view=empty             the island alone, to know what the forest adds to a frame
+//   ?view=species&d=pineOld one individual at the origin, grown in the page, as SeedThree's own ladder;
+//                           &level=auto|LOD0|LOD1|LOD2|BB  &dist=25  &p= &f= &look= (JSON over the design's params,
+//                           foliage, look)
+//   ?view=bake&quality=full[&designs=a,b]   grow and bake each design and hand its record to the bake driver
+//                           (window.__bakeOut(name, base64), set by the driver), one design at a time
+//   ?quality=full|light|auto   the forest's tier        ?live=1  grow and bake in the page instead of loading the bake
+//   ?seed= ?trees= ?scrub= ?shrubs= ?heath=   ?wind=0.5 ?winddir=0 ?windspeed=1   ?prevailing=0 (the wind that shaped the trees)
+//   ?at=x,y,z               where the island's middle stands (the piece: 0,0,-38)   ?shadow=0  ?post=0
+//   ?lift=4 ?pitch=3 ?turn=30 ?breathe=1    move what carries the island, to see the forest follow
+//   ?stop=0..                the camera stops (next()): the asleep orbit, the eye shot, the wide shot, a near look
+//   ?assets=<url>&assetsext=webp   read the species' maps (live) from another copy
 import { bootWorld, THREE } from '../world.js';
-import { makeForest, makeSpecimen, setupSunShadow, useAssets, DESIGNS, QUALITY } from './index.js';
-
-// the stand-in ground's own maps: SeedThree's grass and rock, straight from the checkout
-const groundMaps = new THREE.TextureLoader();
-async function groundMap(name, srgb) {
-  const tex = await groundMaps.loadAsync(new URL(`../../seedthree/assets/ground/${name}`, import.meta.url).href);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 8;
-  return tex;
-}
+import { makeForest, makeSpecimen, setupSunShadow, useAssets, bakeDesign, DESIGNS, SKERRY_MIX } from './index.js';
 
 const canvas = document.getElementById('view'), veil = document.getElementById('veil');
 const say = (s) => { veil.textContent = s; };
 
-// A stand-in for the island: a cap about 110 m by 90 m and 35 m high with two crests, a saddle and a hollow.
-const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function standInHeight(x, z) {
-  const r = Math.hypot(x / 55, z / 45);
-  const cap = Math.max(0, 1 - r * r);
-  const crests = 0.8 * Math.exp(-((x + 15) ** 2 + (z - 5) ** 2) / 380) + 0.55 * Math.exp(-((x - 22) ** 2 + (z + 9) ** 2) / 260)
-    - 0.22 * Math.exp(-((x - 4) ** 2 + (z + 16) ** 2) / 150);
-  const lumps = Math.sin(x * 0.23 + 1.3) * Math.cos(z * 0.19 - 0.4) + 0.6 * Math.sin(x * 0.51 - z * 0.43);
-  return r < 1 ? 35 * Math.pow(cap, 0.7) * (0.3 + 0.7 * Math.min(1, crests + 0.2)) + 0.9 * lumps * cap - 0.3 : -3 * Math.min(1, (r - 1) * 4) - 0.3;
-}
-const standInMask = (x, z) => 1 - smooth(0.8, 0.95, Math.hypot(x / 55, z / 45));
-
-async function standInGround(heightAt, maskAt, { half = 75, step = 1 } = {}) {
-  const n = Math.round((2 * half) / step);
-  const geo = new THREE.PlaneGeometry(2 * half, 2 * half, n, n);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position;
-  const soil = new Float32Array(pos.count);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    pos.setY(i, heightAt(x, z));
-    soil[i] = maskAt(x, z);
-  }
-  geo.setAttribute('aSoil', new THREE.BufferAttribute(soil, 1));
-  geo.computeVertexNormals();
-  const [grass, grassR, rock, rockR] = await Promise.all([groundMap('grass_albedo.png', true), groundMap('grass_roughness.png', false), groundMap('rock_albedo.png', true), groundMap('rock_roughness.png', false)]);
-  const { texture, positionWorld, attribute, mix, normalWorld } = THREE;
-  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
-  const k = attribute('aSoil', 'float').mul(normalWorld.y.smoothstep(0.72, 0.9));
-  const uvG = positionWorld.xz.div(3.5), uvR = positionWorld.xz.div(8);
-  mat.colorNode = mix(texture(rock, uvR).rgb.mul(0.8), texture(grass, uvG).rgb.mul(0.75), k);
-  mat.roughnessNode = mix(texture(rockR, uvR).g, texture(grassR, uvG).g, k);
-  const mesh = new THREE.Mesh(geo, mat);
+// A plain ground for one design: SeedThree's grass, straight from the checkout.
+async function plainGround() {
+  const tex = await new THREE.TextureLoader().loadAsync(new URL('../../seedthree/assets/ground/grass_albedo.png', import.meta.url).href);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.95 });
+  mat.colorNode = THREE.texture(tex, THREE.positionWorld.xz.div(3.5)).rgb.mul(0.75);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(120, 120).rotateX(-Math.PI / 2), mat);
   mesh.receiveShadow = true;
-  mesh.castShadow = true;
   return mesh;
 }
+
+// bytes -> base64, through the browser's own encoder
+const base64 = (bytes) => new Promise((resolve) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1));
+  r.readAsDataURL(new Blob([bytes]));
+});
 
 async function boot() {
   const world = await bootWorld({ canvas });
   const { scene, camera, renderer, params } = world;
   const num = (k, d) => (params.has(k) && params.get(k) !== '' && isFinite(+params.get(k)) ? +params.get(k) : d);
-  const view = params.get('view') || 'stand';
-  if (params.get('shadow') !== '0') setupSunShadow(world, { radius: view === 'species' ? 40 : 80, mapSize: num('shadowmap', undefined) });
+  const view = params.get('view') || 'island';
+  const quality = params.get('quality') || 'auto';
   if (params.get('assets')) useAssets(new URL(params.get('assets'), location.href).href, { ext: params.get('assetsext') || 'png' });
-  const quality = { ...QUALITY[params.get('quality') || 'high'] };
-  if (params.has('cardres')) quality.cardRes = num('cardres', quality.cardRes);
-  if (params.has('fullcards')) quality.fullCards = params.get('fullcards') === '1';
-  if (params.has('crossed')) quality.crossedCards = params.get('crossed') === '1';
 
-  const carrier = new THREE.Group(); // what the piece will move: the island's cap
+  if (view === 'bake') {
+    const ids = (params.get('designs') || Object.keys(DESIGNS).join(',')).split(',').filter(Boolean);
+    const baked = [];
+    for (const [i, id] of ids.entries()) {
+      say(`baking ${id}  ${i + 1} / ${ids.length}`);
+      const b = await bakeDesign(world, id, { quality });
+      if (window.__bakeOut) {
+        await window.__bakeOut(`${id}/meta.json`, await base64(new TextEncoder().encode(JSON.stringify(b.record.meta))));
+        for (const a of b.record.arrays) await window.__bakeOut(`${id}/${a.name}.rgba`, await base64(a.data));
+      }
+      baked.push(b.stats);
+      b.dispose();
+    }
+    window.__sfp = { ready: true, world, info: { baked }, stats: () => ({ baked }) };
+    return;
+  }
+
+  if (params.get('shadow') !== '0') setupSunShadow(world, { radius: view === 'species' ? 40 : 80, mapSize: num('shadowmap', undefined) });
+  const carrier = new THREE.Group(); // what the piece moves: the animal's mount
   scene.add(carrier);
-  let part, info;
-  const tour = []; // camera stops for a run of stills: __sfp.next() moves to the next one
+  let part, info, later = null;
+  const tour = []; // camera stops: [x, y, z, tx, ty, tz, fov]
   if (view === 'species') {
     const name = params.get('d') || 'pineOld';
     say(`growing ${name}`);
-    // &p= &f= &look= : JSON merged over the design's params, foliage and look, for trying a shape without editing it
     const json = (k) => (params.get(k) ? JSON.parse(params.get(k)) : null);
     const base = DESIGNS[name];
     const design = base && (json('p') || json('f') || json('look') || params.has('seed'))
@@ -89,39 +78,84 @@ async function boot() {
       : name;
     part = await makeSpecimen(world, { design, quality, level: params.get('level') || 'auto' });
     scene.add(part.group);
-    carrier.add(await standInGround(() => 0, () => 1, { half: 60, step: 4 }));
+    carrier.add(await plainGround());
     const h = part.entry.height, r = part.entry.boxRadius, dist = num('dist', 25), az = (num('az', 35) * Math.PI) / 180;
-    const from = (d, y, ty, a = az) => [Math.cos(a) * d, y, Math.sin(a) * d, 0, ty, 0];
-    // the whole plant from two sides, then its stem from close, then its foliage from close
+    const from = (d, y, ty, a = az) => [Math.cos(a) * d, y, Math.sin(a) * d, 0, ty, 0, 42];
     if (h > 2.5) tour.push(from(dist, 1.7 + h * 0.1, h * 0.5), from(dist, 1.7 + h * 0.1, h * 0.5, az + 2.2), from(Math.max(2.2, r * 0.9), 1.6, 1.5), from(Math.max(4, r * 1.6), h * 0.55, h * 0.72, az + 0.6));
     else tour.push(from(dist, 0.35 * dist, h * 0.5), from(dist, 0.35 * dist, h * 0.5, az + 2.2), from(Math.max(0.9, r * 1.1), h * 0.45, h * 0.25), from(Math.max(1, r * 1.3), h * 1.6, h * 0.8, az + 0.6));
     info = part.stats();
   } else {
-    const sea = new THREE.Mesh(new THREE.CircleGeometry(6000, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardNodeMaterial({ color: 0x0b2030, roughness: 0.18, metalness: 0 }));
-    scene.add(sea);
-    carrier.add(await standInGround(standInHeight, standInMask));
-    part = view === 'empty' ? { group: new THREE.Group(), update() {}, setWind() {}, stats: () => ({}) } : await makeForest(world, {
-      heightAt: standInHeight, mask: standInMask, bounds: { minX: -55, maxX: 55, minZ: -45, maxZ: 45 },
-      seed: num('seed', 1), trees: num('trees', undefined), shrubs: num('shrubs', undefined), heath: num('heath', undefined),
-      windDeg: num('prevailing', 20), quality,
-      onStage: (name, i, of) => say(`growing ${name}  ${i + 1} / ${of}`),
+    say('the island');
+    const { makeIsland } = await import('../island/index.js');
+    const island = await makeIsland(world);
+    const at = (params.get('at') || '0,0,0').split(',').map(Number);
+    island.group.position.set(at[0] || 0, at[1] || 0, at[2] || 0);
+    carrier.add(island.group);
+    const c = island.group.position;
+    const grow = () => makeForest(world, {
+      heightAt: island.heightAt, cover: island.cover, bounds: island.bounds,
+      seed: num('seed', 7), trees: num('trees', undefined), scrub: num('scrub', undefined), shrubs: num('shrubs', undefined), heath: num('heath', undefined),
+      windDeg: num('prevailing', 0), quality, live: params.get('live') === '1',
+      // ?mix=pineOld,juniper: only those designs (their weights as in the skerry's mix)
+      mix: params.get('mix') ? SKERRY_MIX.filter((m) => params.get('mix').split(',').includes(m.design)) : undefined,
+      onStage: (name, i, of) => say(`${name}  ${i} / ${of}`),
     });
-    carrier.add(part.group);
-    const az = (num('az', 68) * Math.PI) / 180, around = (d, y) => [Math.cos(az) * d, y, Math.sin(az) * d, 0, 15, 0];
-    tour.push(around(150, 30), around(400, 60), around(600, 80), around(85, 9), around(260, 190));
-    part.setWind({ dirDeg: num('winddir', num('prevailing', 20)) });
+    const none = { group: new THREE.Group(), update() {}, setWind() {}, stats: () => ({}), gpuMemory: () => ({}) };
+    part = view === 'empty' ? none : await grow();
+    island.group.add(part.group);
+    // the forest made once everything else is drawn and warm: what it adds alone (its load, then the frames that
+    // compile its materials, each drained on the GPU)
+    later = async (frames = 8, { compile = false } = {}) => {
+      const a = performance.now();
+      const f = await grow();
+      const made = performance.now() - a;
+      island.group.add(f.group);
+      part = f;
+      world.stop();
+      const programs0 = renderer.info.memory.programs;
+      let compileMs = null;
+      if (compile) { const b = performance.now(); await renderer.compileAsync(scene, camera); compileMs = Math.round(performance.now() - b); }
+      const times = [];
+      for (let i = 0; i < frames; i++) {
+        const b = performance.now();
+        await world.frame(1 / 60);
+        await renderer.backend.device.queue.onSubmittedWorkDone();
+        times.push(Math.round(performance.now() - b));
+      }
+      world.start();
+      return { madeMs: Math.round(made), compileMs, frames: times, programs: [programs0, renderer.info.memory.programs], stats: { ...f.stats(), designs: undefined }, gpu: f.gpuMemory() };
+    };
+    // the piece's three shots, about this island: the asleep orbit (290 m round it, 30 m up, a 33 degree lens), the
+    // eye shot (low over the water 140 m off its bow, a 20 degree lens), the wide shot (640 m out, 96 m up, 36 degrees);
+    // then a look along the bow from 60 m
+    const az = (num('az', 200) * Math.PI) / 180;
+    const round = (d, y, ty, fov, a = az) => [c.x + Math.sin(a) * d, y, c.z + Math.cos(a) * d, c.x, ty, c.z, fov];
+    tour.push(round(290, 30, 13, 33), [c.x - 31, 9, c.z + 192, c.x + 11, 4, c.z + 67, 20], round(640, 96, 42, 36), [c.x - 20, 6, c.z + 115, c.x, 6, c.z + 30, 30]);
+    part.setWind({ dirDeg: num('winddir', num('prevailing', 0)) });
     info = part.stats();
   }
   let stop = 0;
-  const go = (i) => { const c = tour[i % tour.length]; camera.position.set(c[0], c[1], c[2]); camera.lookAt(c[3], c[4], c[5]); return i % tour.length; };
+  const go = (i) => {
+    const s = tour[i % tour.length];
+    camera.position.set(s[0], s[1], s[2]);
+    camera.lookAt(s[3], s[4], s[5]);
+    if (!params.has('fov')) { camera.fov = s[6]; camera.updateProjectionMatrix(); }
+    return i % tour.length;
+  };
   if (!world.hasFixedCamera) go(num('stop', 0));
   part.setWind({ strength: num('wind', 0.5), speed: num('windspeed', 1) });
 
-  carrier.position.y = num('lift', 0);
+  // what carries the island: lifted, pitched and turned as the animal under it moves
+  const lift = num('lift', 0), pitch = (num('pitch', 0) * Math.PI) / 180, breathe = num('breathe', 0);
   carrier.rotation.y = (num('turn', 0) * Math.PI) / 180;
-  const breathe = num('breathe', 0);
+  const pose = (t) => {
+    const k = breathe ? 0.5 - 0.5 * Math.cos(t * 0.9) : 1;
+    carrier.position.y = lift * k;
+    carrier.rotation.x = pitch * k;
+  };
+  pose(0);
   world.onFrame((dt, t) => {
-    if (breathe) carrier.position.y = num('lift', 0) + breathe * Math.sin(t * 0.9);
+    pose(t);
     part.update(dt, t);
   });
 
@@ -131,7 +165,17 @@ async function boot() {
     world.draw = () => post.render();
   }
   say('');
-  await world.frame(0.016);
+  const t0 = performance.now();
+  // ?probe=6: the first frames one by one, each drained on the GPU, before the warm-up: what compiling costs
+  const firstFrames = [];
+  for (let i = 0; i < num('probe', 0); i++) {
+    const a = performance.now();
+    await world.frame(1 / 60);
+    await renderer.backend.device.queue.onSubmittedWorkDone();
+    firstFrames.push(Math.round(performance.now() - a));
+  }
+  const warm = await world.warmUp();
+  info = { ...info, warmSeconds: +warm.toFixed(1), bootSeconds: +(t0 / 1000).toFixed(1), firstFrames };
   veil.style.opacity = '0';
   world.start();
   // frames drawn one after another, the GPU drained after each: what a whole frame costs (its CPU work and its GPU
@@ -141,17 +185,16 @@ async function boot() {
     await new Promise((r) => setTimeout(r, 50));
     const queue = renderer.backend.device.queue;
     await world.frame(1 / 60); await queue.onSubmittedWorkDone();
-    const t0 = performance.now();
+    const t1 = performance.now();
     for (let i = 0; i < n; i++) { await world.frame(1 / 60); await queue.onSubmittedWorkDone(); }
-    const ms = (performance.now() - t0) / n;
-    // one frame's own counts (three clears them on every animation tick, not per draw): the sun's shadow pass included
+    const ms = (performance.now() - t1) / n;
     renderer.info.autoReset = false;
     renderer.info.reset();
     await world.frame(1 / 60);
-    const counts = { drawCalls: renderer.info.render.drawCalls, triangles: renderer.info.render.triangles, passes: renderer.info.render.frameCalls };
+    const counts = { drawCalls: renderer.info.render.drawCalls, triangles: renderer.info.render.triangles };
     renderer.info.autoReset = true;
     world.start();
-    return { msPerFrame: +ms.toFixed(2), fps: +(1000 / ms).toFixed(0), ...counts };
+    return { msPerFrame: +ms.toFixed(2), ...counts };
   };
   const measured = [];
   // One frame at a chosen moment of the wind, for runs of stills at an even pace: the page's own loop stops, and the
@@ -166,17 +209,14 @@ async function boot() {
     return seconds;
   };
   window.__sfp = {
-    ready: true, world, part, bench, info, stats: () => ({ ...world.stats(), measured, forest: part.stats() }),
-    next: () => go(++stop),                                  // the next camera stop
+    ready: true, world, part, bench, info, carrier, addForest: (...a) => later?.(...a),
+    stats: () => ({ ...world.stats(), measured, forest: part.stats(), gpu: part.gpuMemory?.(), mem: renderer.info.memory }),
+    next: () => go(++stop),
+    go: (i) => go((stop = i)),
     step,
-    // what a frame costs from the present stop, kept for stats(): the frames the page's own loop finishes in two
-    // seconds (the browser's animation ticks pace it), then the unpaced cost and one frame's counts
     measure: async (n = 60) => {
-      const f0 = world.frames, t0 = performance.now();
-      await new Promise((r) => setTimeout(r, 2000));
-      const loopFps = +((world.frames - f0) / ((performance.now() - t0) / 1000)).toFixed(0);
       const f = part.stats();
-      measured.push({ stop: stop % tour.length, loopFps, ...(await bench(n)), lod2Now: f.lod2Now, impostors: f.impostorSlots });
+      measured.push({ stop: stop % tour.length, ...(await bench(n)), lod2Now: f.lod2Now, impostors: f.impostorSlots });
     },
     hour: async (h) => { world.sky.setTime(h); world.sky.update(world.t); await world.sky.bakeEnv(); return h; },
   };

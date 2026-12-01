@@ -1,0 +1,511 @@
+{
+ "what": "the island's ground from the eidoverse terrain tool, packed for the page",
+ "frame": "metres, y up, the sea at rest y = 0, x east, z south; rasters north up (row 0 the smallest z), column 0 the smallest x; u = (x - x0) / side, v = (z - z0) / side",
+ "x0": -99.75,
+ "z0": -94.6875,
+ "side": 192.0,
+ "height": {
+  "file": "height.png",
+  "size": 1024,
+  "cell": 0.1875,
+  "lo": -22.927263259887695,
+  "hi": 14.734905242919922,
+  "encoding": "16 bit grey, y = lo + v / 65535 (hi - lo); 2 x 2 block means of the tool's cells"
+ },
+ "bounds": {
+  "x": [
+   -44.859375,
+   44.765625
+  ],
+  "z": [
+   -55.546875,
+   55.546875
+  ],
+  "y_max": 14.740367889404297
+ },
+ "mesh": {
+  "spacing": 0.375,
+  "cut": -16.0
+ },
+ "ground": {
+  "albedo": "ground/albedo.webp",
+  "normal_x": "ground/normal_x.webp",
+  "normal_z": "ground/normal_z.webp",
+  "ao": "ground/ao.webp",
+  "rough": "ground/rough.webp",
+  "weights": {
+   "rock": "ground/w_rock.webp",
+   "soil": "ground/w_soil.webp",
+   "heath": "ground/w_heath.webp",
+   "cliff": "ground/w_cliff.webp",
+   "shingle": "ground/w_shingle.webp",
+   "wrack": "ground/w_wrack.webp"
+  }
+ },
+ "detail": {
+  "atlas": [
+   3,
+   2
+  ],
+  "size": 512,
+  "files": {
+   "albedo": "detail/albedo.webp",
+   "height": "detail/height.webp",
+   "nx": "detail/nx.webp",
+   "ny": "detail/ny.webp",
+   "rough": "detail/rough.webp",
+   "ao": "detail/ao.webp"
+  },
+  "layers": [
+   {
+    "layer": "rock",
+    "set": "worn_rock_natural_01",
+    "tile_m": 5.0,
+    "colour": "#9a6a52",
+    "projection": "box",
+    "contrast": 1.3,
+    "normal": 1.6,
+    "roughness": 1.0,
+    "specular": null,
+    "mean_albedo_linear": [
+     0.39676540599569493,
+     0.2760763835580007,
+     0.14493929398683758
+    ],
+    "mean_roughness": 0.848109245300293,
+    "mean_ao": 0.9637359380722046,
+    "height_mean": 0.6384194296657778,
+    "height_std": 0.1310379745529715
+   },
+   {
+    "layer": "soil",
+    "set": "Ground048",
+    "tile_m": 2.5,
+    "colour": "#5b4532",
+    "projection": "planar",
+    "contrast": 1.0,
+    "normal": 1.0,
+    "roughness": 1.0,
+    "specular": null,
+    "mean_albedo_linear": [
+     0.11417344064361927,
+     0.061214017386402156,
+     0.0410610006027713
+    ],
+    "mean_roughness": 0.6691616773605347,
+    "mean_ao": 0.8139480948448181,
+    "height_mean": 0.5653725618815455,
+    "height_std": 0.09524711634519123
+   },
+   {
+    "layer": "heath",
+    "set": "Ground037",
+    "tile_m": 3.0,
+    "colour": "#5d6238",
+    "projection": "planar",
+    "contrast": 1.0,
+    "normal": 1.0,
+    "roughness": 1.3,
+    "specular": 0.08,
+    "mean_albedo_linear": [
+     0.3381968103742176,
+     0.31536317891814414,
+     0.11750371786431615
+    ],
+    "mean_roughness": 0.4627818167209625,
+    "mean_ao": 0.9716328382492065,
+    "height_mean": 0.525718159918604,
+    "height_std": 0.052899105175795214
+   },
+   {
+    "layer": "cliff",
+    "set": "rock_face_03",
+    "tile_m": 8.0,
+    "colour": "#8c5f4a",
+    "projection": "box",
+    "contrast": 1.0,
+    "normal": 1.0,
+    "roughness": 1.0,
+    "specular": null,
+    "mean_albedo_linear": [
+     0.2333717183033572,
+     0.14624976373232187,
+     0.08426167804865858
+    ],
+    "mean_roughness": 0.8182675838470459,
+    "mean_ao": 0.9151256084442139,
+    "height_mean": 0.5750579459009183,
+    "height_std": 0.1269564421021635
+   },
+   {
+    "layer": "shingle",
+    "set": "Gravel024",
+    "tile_m": 3.0,
+    "colour": "#857872",
+    "projection": "planar",
+    "contrast": 1.5,
+    "normal": 1.6,
+    "roughness": 1.0,
+    "specular": null,
+    "mean_albedo_linear": [
+     0.07617260704520916,
+     0.07369753085057797,
+     0.0674430290569599
+    ],
+    "mean_roughness": 0.4723655879497528,
+    "mean_ao": 0.747392475605011,
+    "height_mean": 0.44324991619788356,
+    "height_std": 0.14581706723137805
+   },
+   {
+    "layer": "wrack",
+    "set": "Rock009",
+    "tile_m": 3.0,
+    "colour": "#2c2d20",
+    "projection": "planar",
+    "contrast": 1.0,
+    "normal": 1.0,
+    "roughness": 0.6,
+    "specular": 0.6,
+    "mean_albedo_linear": [
+     0.09404522293166304,
+     0.07274537777538792,
+     0.03332524608814352
+    ],
+    "mean_roughness": 0.8477189540863037,
+    "mean_ao": 1.0,
+    "height_mean": 0.5099663792399981,
+    "height_std": 0.17614295885587575
+   }
+  ],
+  "detile": "hex"
+ },
+ "palette": {
+  "tone": "0.08*crest + 0.06*crest_fine + 0.08*crease - 0.3*smoothstep(0.62, 0.35, cavity)",
+  "damp": 0.5,
+  "damp_where": "max(smoothstep(1.1, 0.25, height - 23), 0.7*smoothstep(0.78, 0.97, wetness)*smoothstep(4.5, 2.5, height - 23)*(1 - smoothstep(0.25, 0.6, deposit)))"
+ },
+ "masks": {
+  "tree_root": "masks/tree_root.png",
+  "heath_grass": "masks/heath_grass.png",
+  "soil": "masks/soil.png",
+  "pools": "masks/pools.png"
+ },
+ "pools": [
+  {
+   "id": 0,
+   "centre": [
+    -31.218,
+    0.835,
+    -5.286
+   ],
+   "water_level_y": 0.835,
+   "area_m2": 8.1,
+   "depth_max_m": 0.395,
+   "volume_m3": 1.157,
+   "bounds_page": {
+    "x": [
+     -32.719,
+     -30.094
+    ],
+    "z": [
+     -7.875,
+     -2.719
+    ]
+   }
+  },
+  {
+   "id": 1,
+   "centre": [
+    6.054,
+    1.498,
+    46.296
+   ],
+   "water_level_y": 1.498,
+   "area_m2": 12.41,
+   "depth_max_m": 0.335,
+   "volume_m3": 1.065,
+   "bounds_page": {
+    "x": [
+     3.938,
+     8.625
+    ],
+    "z": [
+     43.5,
+     49.125
+    ]
+   }
+  },
+  {
+   "id": 2,
+   "centre": [
+    31.11,
+    0.569,
+    -0.844
+   ],
+   "water_level_y": 0.569,
+   "area_m2": 6.45,
+   "depth_max_m": 0.522,
+   "volume_m3": 0.907,
+   "bounds_page": {
+    "x": [
+     25.594,
+     36.188
+    ],
+    "z": [
+     -2.438,
+     1.969
+    ]
+   }
+  },
+  {
+   "id": 3,
+   "centre": [
+    14.088,
+    1.308,
+    -39.917
+   ],
+   "water_level_y": 1.308,
+   "area_m2": 2.61,
+   "depth_max_m": 0.403,
+   "volume_m3": 0.427,
+   "bounds_page": {
+    "x": [
+     11.625,
+     16.406
+    ],
+    "z": [
+     -40.688,
+     -39.469
+    ]
+   }
+  },
+  {
+   "id": 4,
+   "centre": [
+    -17.24,
+    1.661,
+    41.98
+   ],
+   "water_level_y": 1.661,
+   "area_m2": 3.86,
+   "depth_max_m": 0.292,
+   "volume_m3": 0.417,
+   "bounds_page": {
+    "x": [
+     -20.156,
+     -14.062
+    ],
+    "z": [
+     40.406,
+     42.656
+    ]
+   }
+  },
+  {
+   "id": 5,
+   "centre": [
+    -25.148,
+    0.623,
+    30.373
+   ],
+   "water_level_y": 0.623,
+   "area_m2": 2.32,
+   "depth_max_m": 0.54,
+   "volume_m3": 0.404,
+   "bounds_page": {
+    "x": [
+     -27.562,
+     -22.875
+    ],
+    "z": [
+     29.438,
+     32.906
+    ]
+   }
+  },
+  {
+   "id": 6,
+   "centre": [
+    21.541,
+    2.523,
+    31.437
+   ],
+   "water_level_y": 2.523,
+   "area_m2": 1.52,
+   "depth_max_m": 0.413,
+   "volume_m3": 0.257,
+   "bounds_page": {
+    "x": [
+     20.906,
+     22.125
+    ],
+    "z": [
+     30.094,
+     33.0
+    ]
+   }
+  },
+  {
+   "id": 7,
+   "centre": [
+    -24.106,
+    1.782,
+    -38.051
+   ],
+   "water_level_y": 1.782,
+   "area_m2": 2.0,
+   "depth_max_m": 0.275,
+   "volume_m3": 0.241,
+   "bounds_page": {
+    "x": [
+     -26.25,
+     -22.219
+    ],
+    "z": [
+     -39.562,
+     -37.125
+    ]
+   }
+  },
+  {
+   "id": 8,
+   "centre": [
+    -30.917,
+    0.805,
+    -1.359
+   ],
+   "water_level_y": 0.805,
+   "area_m2": 1.72,
+   "depth_max_m": 0.288,
+   "volume_m3": 0.211,
+   "bounds_page": {
+    "x": [
+     -31.875,
+     -29.812
+    ],
+    "z": [
+     -2.344,
+     -0.094
+    ]
+   }
+  },
+  {
+   "id": 9,
+   "centre": [
+    -26.031,
+    1.641,
+    -39.121
+   ],
+   "water_level_y": 1.641,
+   "area_m2": 1.71,
+   "depth_max_m": 0.289,
+   "volume_m3": 0.187,
+   "bounds_page": {
+    "x": [
+     -27.656,
+     -23.812
+    ],
+    "z": [
+     -40.312,
+     -37.5
+    ]
+   }
+  },
+  {
+   "id": 10,
+   "centre": [
+    16.836,
+    1.131,
+    -33.4
+   ],
+   "water_level_y": 1.131,
+   "area_m2": 1.88,
+   "depth_max_m": 0.176,
+   "volume_m3": 0.154,
+   "bounds_page": {
+    "x": [
+     16.219,
+     17.438
+    ],
+    "z": [
+     -34.5,
+     -32.25
+    ]
+   }
+  },
+  {
+   "id": 11,
+   "centre": [
+    13.913,
+    0.571,
+    -17.612
+   ],
+   "water_level_y": 0.571,
+   "area_m2": 1.08,
+   "depth_max_m": 0.368,
+   "volume_m3": 0.151,
+   "bounds_page": {
+    "x": [
+     12.562,
+     15.281
+    ],
+    "z": [
+     -18.375,
+     -17.062
+    ]
+   }
+  },
+  {
+   "id": 12,
+   "centre": [
+    22.322,
+    2.458,
+    33.985
+   ],
+   "water_level_y": 2.458,
+   "area_m2": 0.86,
+   "depth_max_m": 0.453,
+   "volume_m3": 0.121,
+   "bounds_page": {
+    "x": [
+     21.094,
+     23.625
+    ],
+    "z": [
+     33.469,
+     34.688
+    ]
+   }
+  },
+  {
+   "id": 13,
+   "centre": [
+    -32.765,
+    0.842,
+    -1.818
+   ],
+   "water_level_y": 0.842,
+   "area_m2": 0.91,
+   "depth_max_m": 0.312,
+   "volume_m3": 0.107,
+   "bounds_page": {
+    "x": [
+     -34.125,
+     -31.781
+    ],
+    "z": [
+     -2.344,
+     -1.406
+    ]
+   }
+  }
+ ],
+ "boulders": "boulders/boulders.json",
+ "source": {
+  "tool": "the eidoverse Blender edition's terrain tool (make_terrain)",
+  "seed": 5,
+  "cells": 2048,
+  "cell_m": 0.09375
+ }
+}
