@@ -58,16 +58,20 @@ export function readArms(oct) {
 // ---- paths ----------------------------------------------------------------------------------------------------------
 // A path is the arm's centre line as samples every `ds` of arc length: a position and the aboral direction there.
 // It is drawn by a pen that starts at the arm's root: `through` runs a smooth curve through points (the aboral side
-// carried along without twist), `curl` goes on from wherever the pen is, bending by given curvatures.
+// carried along without twist), `curl` goes on from wherever the pen is, bending by given curvatures, `replay` goes on
+// in the shape of a stretch of another path. A stretch ends exactly where it is asked to, between two samples if need
+// be (the next stretch goes on from there), so a path whose stretches change length by a hair changes by a hair.
 export function pen(start, heading, aboral, ds = 0.004) {
   const p = start.clone(), x = heading.clone().normalize();
   const y = aboral.clone().addScaledVector(x, -aboral.dot(x)).normalize();
   const P = [p.clone()], N = [y.clone()];
-  const q = new Q4(), z = new V3();
+  const q = new Q4(), z = new V3(), f = new Q4(), m = new M4();
+  let past = 0;                                            // how far the pen stands beyond the last sample (under ds)
   const turn = (axis, angle) => { q.setFromAxisAngle(axis, angle); x.applyQuaternion(q); y.applyQuaternion(q); };
+  const mark = () => { P.push(p.clone()); N.push(y.clone()); past = 0; };
   const api = {
     P, N, ds,
-    get length() { return (P.length - 1) * ds; },
+    get length() { return (P.length - 1) * ds + past; },
     get heading() { return x.clone(); },
     get aboral() { return y.clone(); },
     get position() { return p.clone(); },
@@ -75,36 +79,102 @@ export function pen(start, heading, aboral, ds = 0.004) {
     through(points, { to = Infinity } = {}) {
       const curve = new THREE.CatmullRomCurve3([p.clone(), ...points], false, 'centripetal');   // no loops at uneven spacing
       curve.arcLengthDivisions = 600;
-      const L = curve.getLength();
-      const steps = Math.floor(Math.min(L, to - api.length) / ds);
-      const t = new V3();
-      for (let i = 1; i <= steps; i++) {
-        curve.getPointAt(Math.min(1, (i * ds) / L), t);
-        const d = t.clone().sub(p);
-        const dl = d.length();
-        if (dl < 1e-9) continue;
-        d.multiplyScalar(1 / dl);
+      const L = curve.getLength(), end = Math.min(L, to - api.length);
+      const t = new V3(), d = new V3();
+      const move = (c) => {
+        const u = Math.min(1, c / L);
+        curve.getPointAt(u, t);
+        curve.getTangentAt(u, d);
         q.setFromUnitVectors(x, d);                        // the least turn that takes the old heading to the new
         x.copy(d); y.applyQuaternion(q);
         y.addScaledVector(x, -y.dot(x)).normalize();
         p.copy(t);
-        P.push(p.clone()); N.push(y.clone());
-      }
+      };
+      let c = ds - past, at = -past;                       // (along this curve: the next sample, and the last one)
+      for (; c <= end + 1e-9; c += ds) { move(c); mark(); at = c; }
+      if (end - at > 1e-9) { move(end); past = end - at; }
       return api;
     },
     // go on for `length`, bending: pitch(u) toward the aboral side (+) or the suckers (-), yaw(u) sideways, roll(u)
     // about the arm's own axis; each in radians per unit length, u running 0..1 over this stretch
     curl(length, { pitch = () => 0, yaw = () => 0, roll = () => 0 } = {}) {
-      const steps = Math.max(1, Math.round(length / ds));
-      for (let i = 0; i < steps; i++) {
-        const u = (i + 0.5) / steps;
+      // (each step: half its turn, the step, the other half, so the heading at a sample is the path's own direction
+      // there)
+      const half = (u, step) => {
         z.crossVectors(x, y);
-        turn(z.clone(), pitch(u) * ds);
-        turn(y.clone(), yaw(u) * ds);
-        q.setFromAxisAngle(x, roll(u) * ds); y.applyQuaternion(q);
+        turn(z.clone(), pitch(u) * step * 0.5);
+        turn(y.clone(), yaw(u) * step * 0.5);
+        q.setFromAxisAngle(x, roll(u) * step * 0.5); y.applyQuaternion(q);
         y.addScaledVector(x, -y.dot(x)).normalize();
-        p.addScaledVector(x, ds);
-        P.push(p.clone()); N.push(y.clone());
+      };
+      for (let done = 0; done < length - 1e-12;) {
+        const step = Math.min(length - done, ds - past), u = (done + 0.5 * step) / length;
+        half(u, step);
+        p.addScaledVector(x, step);
+        half(u, step);
+        past += step; done += step;
+        if (past >= ds - 1e-9) mark();
+      }
+      return api;
+    },
+    // go on, turning (the least turn, eased in and out along the stretch) until the pen heads along `heading` with
+    // its aboral side toward `aboral`: a bend of the arm, no tighter than `radius` (the stretch is as long as the
+    // change of heading asks: a twist about the arm's own axis is made over the same stretch and asks no room)
+    turnTo(heading, aboral, radius) {
+      z.crossVectors(x, y);
+      const from = new Q4().setFromRotationMatrix(m.makeBasis(x, y, z));
+      const hx = heading.clone().normalize(), hy = aboral.clone().addScaledVector(hx, -aboral.dot(hx)).normalize();
+      const length = Math.acos(Math.max(-1, Math.min(1, x.dot(hx)))) * radius * 1.33;
+      const turn = from.clone().invert().multiply(f.setFromRotationMatrix(m.makeBasis(hx, hy, z.crossVectors(hx, hy))));
+      // (how much of the turn is made by a share u of the stretch: eased over its first and last quarters)
+      const ease = (v) => v * v * v - 0.5 * v * v * v * v;
+      const made = (u) => (u <= 0.25 ? ease(u / 0.25) / 3 : u >= 0.75 ? 1 - ease((1 - u) / 0.25) / 3 : 1 / 6 + (u - 0.25) / 0.75);
+      for (let done = 0; done < length - 1e-12;) {
+        const step = Math.min(length - done, ds - past);
+        f.copy(from).multiply(q.identity().slerp(turn, made((done + 0.5 * step) / length)));
+        p.addScaledVector(x.copy(X).applyQuaternion(f), step);
+        f.copy(from).multiply(q.identity().slerp(turn, made((done + step) / length)));
+        x.copy(X).applyQuaternion(f); y.copy(YAX).applyQuaternion(f);
+        past += step; done += step;
+        if (past >= ds - 1e-9) mark();
+      }
+      return api;
+    },
+    // go on for `length` in the shape another path has from its arc length `from` on (its bends, one after another,
+    // from wherever this pen is and however it is turned), with further bending as `curl` takes it. Past the other
+    // path's end it goes on with that path's last bend. `amount` (1: as it is; 0: straight) scales its bends.
+    replay(other, from, length, { pitch = null, yaw = null, roll = null, amount = 1 } = {}) {
+      const rel = bendsOf(other), at0 = from / other.ds, g = new Q4();
+      z.crossVectors(x, y);
+      f.setFromRotationMatrix(m.makeBasis(x, y, z));
+      for (let done = 0; done < length - 1e-12;) {
+        const step = Math.min(length - done, ds - past), u = (done + 0.5 * step) / length;
+        const i = Math.max(0, Math.min(rel.length - 1, Math.floor(at0 + (done + 0.5 * step) / other.ds)));
+        g.identity().slerp(rel[i], (amount * 0.5 * step) / other.ds);
+        if (pitch) g.multiply(q.setFromAxisAngle(ZAX, pitch(u) * step * 0.5));
+        if (yaw) g.multiply(q.setFromAxisAngle(YAX, yaw(u) * step * 0.5));
+        if (roll) g.multiply(q.setFromAxisAngle(X, roll(u) * step * 0.5));
+        f.multiply(g);
+        p.addScaledVector(x.copy(X).applyQuaternion(f), step);
+        f.multiply(g);
+        x.copy(X).applyQuaternion(f); y.copy(YAX).applyQuaternion(f);
+        past += step; done += step;
+        if (past >= ds - 1e-9) mark();
+      }
+      return api;
+    },
+    // go on for `length` along another path itself, from its arc length `from` on: where it is, not only its shape
+    // (the pen is taken to be there already)
+    follow(other, from, length) {
+      const t = new V3();
+      for (let done = 0; done < length - 1e-12;) {
+        const step = Math.min(length - done, ds - past);
+        sample(other, from + done + step, t, y);
+        if (x.subVectors(t, p).lengthSq() > 1e-18) x.normalize();
+        p.copy(t);
+        y.addScaledVector(x, -y.dot(x)).normalize();
+        past += step; done += step;
+        if (past >= ds - 1e-9) mark();
       }
       return api;
     },
@@ -112,54 +182,128 @@ export function pen(start, heading, aboral, ds = 0.004) {
     twist(angle) { q.setFromAxisAngle(x, angle); y.applyQuaternion(q); return api; },
     // Roll the path drawn so far about its own axis so that from arc length `level` on its aboral side is the part of
     // `up` across the heading (an arm lying with its back up and its suckers down), the roll coming in smoothly from
-    // arc length `from`. The pen goes on from the rolled frame. The heading must not run along `up` past `level`.
-    upright(up, from, level) {
+    // arc length `from`. Up to arc length `until` the aboral side is held so (the heading must not run along `up`
+    // there); past it the side is carried on without twist, as a path that rears up from the water carries its back.
+    // `amount` (0 .. 1) is how much of the roll is made, for a path part way between standing and lying: the roll is
+    // then `roll` radians (the roll its lying self needs: `lean` gives it) times the amount, carried on past `level`
+    // (a heading near upright has no steady "across" to hold the side to). The pen goes on from the rolled frame.
+    upright(up, from, level, { amount = 1, until = Infinity, roll = null } = {}) {
       const last = P.length - 1;
       const i1 = Math.max(1, Math.min(last, Math.round(level / ds))), i0 = Math.max(0, Math.min(i1 - 1, Math.round(from / ds)));
-      const t = new V3(), want = new V3();
+      const iu = Math.max(i1, Math.min(last, until === Infinity ? last : Math.round(until / ds)));
+      const t = new V3(), want = new V3(), was = new V3();
       const along = (i) => (i < last ? t.subVectors(P[i + 1], P[i]) : t.subVectors(P[i], P[i - 1])).normalize();
       const across = (i) => { along(i); return want.copy(up).addScaledVector(t, -up.dot(t)).normalize(); };
-      across(i1);
-      const phi = Math.atan2(z.crossVectors(N[i1], want).dot(t), N[i1].dot(want));   // from the carried side to the wanted one
+      // (from the carried side to the wanted one, about the heading)
+      const angle = (i) => { across(i); return Math.atan2(z.crossVectors(N[i], want).dot(t), N[i].dot(want)); };
+      const phi = (roll ?? angle(i1)) * amount;
       for (let i = i0 + 1; i < i1; i++) {
         const u = (i - i0) / (i1 - i0);
         N[i].applyQuaternion(q.setFromAxisAngle(along(i), phi * u * u * (3 - 2 * u)));
       }
-      for (let i = i1; i <= last; i++) N[i].copy(across(i));
+      if (iu < last) was.copy(N[iu]);
+      for (let i = i1; i <= iu; i++) {
+        if (amount >= 1) N[i].copy(across(i)); else N[i].applyQuaternion(q.setFromAxisAngle(along(i), phi));
+      }
+      if (iu < last) {
+        // the rest keeps the turn the last held sample was given
+        along(iu);
+        const turned = Math.atan2(z.crossVectors(was, N[iu]).dot(t), was.dot(N[iu]));
+        for (let i = iu + 1; i <= last; i++) N[i].applyQuaternion(q.setFromAxisAngle(along(i), turned));
+      }
       y.copy(N[last]).addScaledVector(x, -N[last].dot(x)).normalize();
       return api;
+    },
+    // the roll (radians about the heading) that would bring the aboral side, where the pen is, to `up` across the
+    // heading
+    lean(up) {
+      const want = new V3().copy(up).addScaledVector(x, -up.dot(x)).normalize();
+      return Math.atan2(z.crossVectors(y, want).dot(x), y.dot(want));
     },
   };
   return api;
 }
 
-function sample(path, s, outP, outN) {
+const YAX = new V3(0, 1, 0), ZAX = new V3(0, 0, 1);
+
+// the bend from each sample of a path to the next (in the first one's own axes: x the path's direction there, y its
+// aboral side), kept with the path
+function bendsOf(path) {
+  if (path.bends) return path.bends;
+  const { P, N } = path, n = P.length, frames = [], m = new M4();
+  const x = new V3(), y = new V3(), z = new V3();
+  for (let i = 0; i < n; i++) {
+    x.subVectors(P[Math.min(n - 1, i + 1)], P[Math.max(0, i - 1)]).normalize();
+    y.copy(N[i]).addScaledVector(x, -N[i].dot(x)).normalize();
+    z.crossVectors(x, y);
+    frames.push(new Q4().setFromRotationMatrix(m.makeBasis(x, y, z)));
+  }
+  path.bends = [];
+  for (let i = 0; i < n - 1; i++) path.bends.push(frames[i].clone().invert().multiply(frames[i + 1]));
+  return path.bends;
+}
+
+// Move a drawn path's samples past arc length `from`: move(arc, point) shifts each in place (arc: where the sample
+// was along the path). The aboral side is carried on from `from` along the new line without twist. The samples are no
+// longer evenly spaced along it: a chain laid on it by chords (layArm) only asks that they are near enough.
+export function reshape(path, from, move) {
+  const { P, N, ds } = path, i0 = Math.max(1, Math.min(P.length - 1, Math.ceil(from / ds)));
+  const a = new V3(), b = new V3(), q = new Q4();
+  a.subVectors(P[i0], P[i0 - 1]).normalize();
+  for (let i = i0; i < P.length; i++) move(i * ds, P[i]);
+  for (let i = i0; i < P.length; i++) {
+    if (b.subVectors(P[i], P[i - 1]).lengthSq() < 1e-16) { N[i].copy(N[i - 1]); continue; }
+    b.normalize();
+    N[i].copy(N[i - 1]).applyQuaternion(q.setFromUnitVectors(a, b));
+    N[i].addScaledVector(b, -N[i].dot(b)).normalize();
+    a.copy(b);
+  }
+  path.bends = null;
+  return path;
+}
+
+// where a path is at arc length s (into outP, which is returned), and its aboral side there (into outN)
+export function sample(path, s, outP, outN) {
   const f = Math.min(Math.max(s / path.ds, 0), path.P.length - 1.0001);
   const i = Math.floor(f), w = f - i;
   outP.lerpVectors(path.P[i], path.P[i + 1], w);
   if (outN) outN.lerpVectors(path.N[i], path.N[i + 1], w).normalize();
+  return outP;
 }
 
 // ---- a path to a pose -----------------------------------------------------------------------------------------------
 // The chain laid along the path at its own bone lengths: { first, bends[], scales } (quaternions; bends[k] takes chord
 // frame k to chord frame k + 1, written in frame k's axes). scales: one number per joint (or null: the file's sizes);
 // a scaled bone spans that much less of the path.
-export function layArm(arm, path, scales = null) {
+// deep { height(point), from, to }: where the path lies lower than `from` (by height()) a bone takes its own length of
+// the path instead of a chord of it, the two rules meeting between `from` and `to`. A chord across a fold tighter than
+// the bone is long skips from one side of the fold to the other as the fold moves, and the whole arm beyond it jumps
+// along itself: an arm whose slack is folded away under the sea is laid so, its fold never showing.
+export function layArm(arm, path, scales = null, deep = null) {
   const frames = [];
   const a = new V3(), b = new V3(), nrm = new V3(), dir = new V3(), z = new V3(), m = new M4();
   const cur = new V3();
   sample(path, 0, cur);
   let s = 0;
   for (let k = 0; k < arm.n - 1; k++) {
-    // the next joint: the point of the path one bone length from this joint (a chord, so tight coils keep their size)
     const len = arm.len[k] * (scales ? scales[k] : 1);
-    let lo = s, hi = Math.min(s + len * 1.6, path.length);
-    for (let it = 0; it < 24; it++) {
-      const mid = 0.5 * (lo + hi);
-      sample(path, mid, b);
-      if (b.distanceTo(cur) < len) lo = mid; else hi = mid;
+    const low = deep ? Math.min(1, Math.max(0, (deep.height(sample(path, s + len, b)) - deep.from) / (deep.to - deep.from))) : 1;
+    let s1 = s + len;
+    if (low > 0) {
+      // the next joint: the first point of the path one bone length from this joint (a chord, so tight coils keep
+      // their size), looked for no farther along the path than a bone spans round a bend nearly as tight as itself:
+      // where the path folds tighter than that the bone takes that much of it and no more, so a fold that tightens
+      // never makes the chain skip across it
+      const far = Math.min(s + len * 1.3, path.length), stride = len / 6;
+      let lo = s, hi = Math.min(s + stride, far);
+      while (hi < far && sample(path, hi, b).distanceTo(cur) < len) { lo = hi; hi = Math.min(hi + stride, far); }
+      for (let it = 0; it < 20; it++) {
+        const mid = 0.5 * (lo + hi);
+        sample(path, mid, b);
+        if (b.distanceTo(cur) < len) lo = mid; else hi = mid;
+      }
+      s1 += (0.5 * (lo + hi) - s1) * low * low * (3 - 2 * low);
     }
-    const s1 = 0.5 * (lo + hi);
     sample(path, s1, b);
     sample(path, 0.5 * (s + s1), a, nrm);
     dir.subVectors(b, cur);
