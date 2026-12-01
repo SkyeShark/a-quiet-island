@@ -97,6 +97,12 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
   };
   // how tall the frame is, from 0 (square or wider) to 1 (a phone held upright, about 9:19.5)
   const tallness = () => Math.max(0, Math.min(1, (1 - camera.aspect) / 0.54));
+  // the viewer's own look: how far it may turn (radians) and zoom, how long it is left before the shot takes the
+  // camera back (seconds), and how quickly it goes back
+  const LOOK = { yaw: 1.0, pitch: 0.5, most: 6, rest: 5, ease: 1.1 };
+  const look = { yaw: 0, pitch: 0, zoom: 1, idle: 99 };
+  const touched = { t: -99, x: 0, z: 0 };                    // the last tap that pushed the sea: when, and where
+  const UP = new THREE.Vector3(0, 1, 0);
   // The camera travels between two places round the island, never through it: the angle about the island's axis, the
   // distance from it and the height are eased separately.
   function swing(a, b, k, out) {
@@ -152,7 +158,11 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
   // a touch while the animal is still on its way is kept, and answered the moment it is in
   const wakeOrQueue = () => { if (K) enter('waking'); else S.queued = true; };
   input?.on('tap', (x, y) => {
-    seaPoint(x, y, reach); ocean?.touch?.(reach, 1); sound?.play?.('touch', { pan: x * 0.7 });
+    seaPoint(x, y, reach);
+    // a fingertip on the sea: a small dip that spreads as rings, never a pit, and taps on one spot do not pile up
+    const again = world.t - touched.t < 0.9 && Math.hypot(reach.x - touched.x, reach.z - touched.z) < 25;
+    if (!again) { ocean?.touch?.(reach, 0.3); touched.t = world.t; touched.x = reach.x; touched.z = reach.z; }
+    sound?.play?.('touch', { pan: x * 0.7 });
     if (S.mode === 'asleep') wakeOrQueue();
     else if (S.mode === 'settling') S.again = true;        // it finishes sinking, then comes straight back up
     else S.idle = 0;
@@ -172,6 +182,7 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
     S.wideAngle += dt * ((Math.PI * 2) / 420);
     const down = !!input?.state.down;
     if (down) { seaPoint(input.state.x, input.state.y, reach); S.idle = 0; }
+    if (input?.view?.busy) S.idle = 0;                       // looking round keeps it awake too
 
     if (S.mode === 'asleep') {
       const k = Math.min(1, dt * 1.5);
@@ -231,7 +242,26 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
       camera.lookAt(shot.look);
       const up = shot.lift * tallness();
       if (up > 0) camera.rotateX((up * Math.PI) / 180);
-      const f = lens(shot.fov, shot.across);
+      // the viewer's own look on top of the shot: a drag turns the view as if the picture were grabbed, a pinch or the
+      // wheel zooms toward where it is aimed; left alone for a few seconds, it eases back to the shot
+      const base = lens(shot.fov, shot.across), half = Math.tan((base * Math.PI) / 360);
+      const V = input?.view;
+      if (V && (V.busy || V.dx || V.dy || V.dz !== 1)) {
+        const zoom = Math.max(1, Math.min(LOOK.most, look.zoom * V.dz));
+        // what was under the fingers stays under them as the lens changes
+        const k = 1 / look.zoom - 1 / zoom;
+        look.yaw -= V.zx * half * camera.aspect * k; look.pitch += V.zy * half * k;
+        look.zoom = zoom;
+        look.yaw += V.dx * 2 * Math.atan((half * camera.aspect) / zoom); look.pitch += V.dy * 2 * Math.atan(half / zoom);
+        look.yaw = Math.max(-LOOK.yaw, Math.min(LOOK.yaw, look.yaw)); look.pitch = Math.max(-LOOK.pitch, Math.min(LOOK.pitch, look.pitch));
+        V.dx = 0; V.dy = 0; V.dz = 1;
+        look.idle = 0;
+      } else if ((look.idle += dt) > LOOK.rest) {
+        const back = 1 - Math.exp(-dt / LOOK.ease);
+        look.yaw -= look.yaw * back; look.pitch -= look.pitch * back; look.zoom += (1 - look.zoom) * back;
+      }
+      if (look.yaw || look.pitch) { camera.rotateOnWorldAxis(UP, look.yaw); camera.rotateX(look.pitch); }
+      const f = (2 * Math.atan(half / look.zoom) * 180) / Math.PI;
       if (Math.abs(camera.fov - f) > 0.01) { camera.fov = f; camera.updateProjectionMatrix(); }
     }
 

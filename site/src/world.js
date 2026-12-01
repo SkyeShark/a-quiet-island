@@ -25,7 +25,13 @@ export async function bootWorld({ canvas, params = new URLSearchParams(location.
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   await renderer.init();
   if (!renderer.backend.isWebGPUBackend) throw Object.assign(new Error('this piece needs WebGPU'), { code: 'no-webgpu' });
-  renderer.setPixelRatio(1);
+  // A dense screen (a phone's, three device pixels to one) gets up to two device pixels a pixel, within about three
+  // million pixels in all: at one, a phone's picture was soft. app.js draws fewer when the GPU cannot keep up.
+  const sharpest = () => {
+    const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
+    return Math.max(1, Math.min(devicePixelRatio || 1, 2, Math.sqrt(3.0e6 / Math.max(1, w * h))));
+  };
+  renderer.setPixelRatio(sharpest());
   // ?tone=agx renders through AgX (the creature creator's look-dev curve) instead of ACES, for comparing
   renderer.toneMapping = params.get('tone') === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -71,7 +77,7 @@ export async function bootWorld({ canvas, params = new URLSearchParams(location.
   if (hasFixed) { camera.position.set(fixed[0], fixed[1], fixed[2]); camera.lookAt(fixed[3], fixed[4], fixed[5]); }
   const freeze = params.has('freeze') ? num('freeze', 0) : null;
 
-  const world = { THREE, renderer, scene, camera, sun, hemi, sky, hours, params, host, t: 0, frames: 0, fps: 0, hasFixedCamera: hasFixed };
+  const world = { THREE, renderer, scene, camera, sun, hemi, sky, hours, params, host, t: 0, frames: 0, fps: 0, hasFixedCamera: hasFixed, sharpest };
   const work = [];
   world.onFrame = (fn) => { work.push(fn); return world; };
 
