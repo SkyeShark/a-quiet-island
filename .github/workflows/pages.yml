@@ -1,5 +1,7 @@
 name: Publish
 
+# site/ is the published piece, built by tools/build.mjs from the page and the files it loads. The build needs the
+# eidoverse-video and SeedThree checkouts beside this one, so it runs where they are and its output is committed.
 on:
   push:
     branches: [main]
@@ -22,14 +24,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - id: pages
-        uses: actions/configure-pages@v5
-      - run: node tools/build.mjs "${{ steps.pages.outputs.base_url }}" dist
+      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: site
       - id: deployment
         uses: actions/deploy-pages@v4

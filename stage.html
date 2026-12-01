@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>A Quiet Island</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #05080c; overflow: hidden; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  /* while the piece loads, a still of it stands in (the poster's picture, taken from where the live camera starts),
+     with the title where the live title sits, so a viewer never meets a black box and nothing jumps when it fades */
+  #veil { position: fixed; inset: 0; background: #05080c url(./still.jpg) center / cover no-repeat; color: #f3efe6; font-family: Georgia, 'Times New Roman', serif; text-shadow: 0 1px 3px rgba(0, 10, 22, 0.75), 0 0 22px rgba(0, 12, 26, 0.6); transition: opacity 1.6s ease; pointer-events: none; }
+  #veil b { position: absolute; left: 0; right: 0; bottom: 21%; text-align: center; font-style: italic; font-weight: normal; font-size: clamp(26px, 4.6vmin, 58px); letter-spacing: 0.04em; }
+  #line { position: absolute; left: 0; right: 0; bottom: 9%; text-align: center; font-size: clamp(11px, 1.7vmin, 15px); letter-spacing: 0.14em; opacity: 0.75; padding: 0 24px; }
+  #veil.still { background-image: linear-gradient(rgba(5, 8, 12, 0.55), rgba(5, 8, 12, 0.55)), url(./still.jpg); }
+  .words { position: fixed; left: 0; right: 0; text-align: center; color: #f3efe6; font-family: Georgia, 'Times New Roman', serif; text-shadow: 0 1px 14px rgba(0, 12, 24, 0.55); opacity: 0; transition: opacity 1.6s ease; pointer-events: none; user-select: none; }
+  /* the words sit low, over the sea, where they read against any sky */
+  .words { text-shadow: 0 1px 3px rgba(0, 10, 22, 0.75), 0 0 22px rgba(0, 12, 26, 0.6); }
+  #title { bottom: 21%; font-style: italic; font-size: clamp(26px, 4.6vmin, 58px); letter-spacing: 0.04em; }
+  #clock { bottom: calc(21% - clamp(22px, 3.4vmin, 40px)); font-size: clamp(11px, 1.7vmin, 17px); letter-spacing: 0.14em; }
+  #hint, #lead, #again { bottom: 9%; font-size: clamp(12px, 2vmin, 19px); letter-spacing: 0.16em; }
+  #sound { position: fixed; right: 3%; top: 3%; padding: 6px 10px; border: 0; border-radius: 3px; background: rgba(6, 16, 24, 0.35); color: #f3efe6; font: 11px Georgia, serif; letter-spacing: 0.1em; opacity: 0; transition: opacity 0.6s ease; cursor: pointer; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./three/build/three.webgpu.js",
+  "three/webgpu": "./three/build/three.webgpu.js",
+  "three/tsl": "./three/build/three.tsl.js",
+  "three/addons/": "./three/addons/",
+  "lil-gui": "./src/forest/lil-gui-stub.js",
+  "npm:three@0.184.0": "./three/build/three.webgpu.js",
+  "npm:three@0.184.0/webgpu": "./three/build/three.webgpu.js",
+  "npm:three@0.184.0/tsl": "./three/build/three.tsl.js",
+  "npm:three@0.184.0/addons/": "./three/addons/"
+} }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="title" class="words">a quiet island</div>
+<div id="clock" class="words"></div>
+<div id="hint" class="words">touch the island</div>
+<div id="lead" class="words">hold the sea, and it reaches for you</div>
+<div id="again" class="words">asleep again</div>
+<button id="sound" type="button">sound on</button>
+<div id="veil"><b>a quiet island</b><span id="line"></span></div>
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>

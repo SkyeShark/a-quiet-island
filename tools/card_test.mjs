@@ -1,54 +1,57 @@
-// Run the built player the way a post's card runs it: in a cross-origin iframe with the allow and sandbox lists
-// X's wrapper page uses, at 480 x 480. Checks that it boots, that a tap wakes it, and saves two stills.
-//   node tools/build.mjs https://example.github.io/repo && node tools/card_test.mjs [--url=https://live/site/play.html]
-import http from 'node:http';
+// Run the published player the way a post's card runs it: in a cross-origin iframe with the allow and sandbox lists
+// X's wrapper page uses, at 480 x 480, in headless Chrome. Checks that it boots, that a tap wakes it, and saves stills.
+//   node tools/build.mjs https://<user>.github.io/<repo> --manifest=... && node tools/card_test.mjs
+//   node tools/card_test.mjs --url=https://<user>.github.io/<repo>/play.html        (the live site instead)
+// No server and no window: requests to the two made-up origins below are answered from site/ on disk.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dist = path.join(root, 'dist'), out = path.join(root, 'out'); fs.mkdirSync(out, { recursive: true });
-const live = (process.argv.find((a) => a.startsWith('--url=')) || '').slice(6);
+const site = path.join(root, 'site'), out = path.join(root, 'out');
+fs.mkdirSync(out, { recursive: true });
+const flag = (k, d) => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
+const live = flag('url', '');
+const size = +flag('size', '480');
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.jpg': 'image/jpeg' };
-const player = live || 'http://127.0.0.1:5574/play.html';
-// the post: a page of another origin, framing the player as X's cards-frame page does
-const postHtml = `<!doctype html><body style="margin:0;background:#000"><div style="width:480px;height:480px"><iframe src="${player}?autoplay=1&auto_play=true&time=16.4" style="border:0;width:100%;height:100%" scrolling="no" allowfullscreen allow="autoplay; fullscreen; web-share" sandbox="allow-popups allow-same-origin allow-scripts allow-presentation"></iframe></div></body>`;
-// A local build is served for the length of the test ("localhost" and "127.0.0.1" are two origins).
-// With --url the live site is framed from a blank page and nothing is served from this computer.
-let site, post;
-if (!live) {
-  site = http.createServer((req, res) => {
-    const f = path.join(dist, decodeURIComponent(req.url.split('?')[0]));
-    if (!f.startsWith(dist) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
-  });
-  await new Promise((r) => site.listen(5574, '127.0.0.1', r));
-  post = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(postHtml); });
-  await new Promise((r) => post.listen(5575, '127.0.0.1', r));
-}
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg',
+  '.png': 'image/png', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream', '.opus': 'audio/ogg',
+  '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.r32': 'application/octet-stream', '.ktx2': 'image/ktx2',
+};
+const player = live || 'https://player.test/play.html';
+const post = `<!doctype html><body style="margin:0;background:#000"><div style="width:${size}px;height:${size}px"><iframe src="${player}?autoplay=1&auto_play=true${flag('q', '') ? '&' + flag('q', '') : ''}" style="border:0;width:100%;height:100%" scrolling="no" allow="autoplay; fullscreen; web-share" sandbox="allow-popups allow-same-origin allow-scripts allow-presentation"></iframe></div></body>`;
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] });
-const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
+const browser = await chromium.launch({ executablePath: process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--mute-audio'] });
+const page = await browser.newPage({ viewport: { width: size, height: size } });
+const missing = [];
+await page.route('https://post.test/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: post }));
+await page.route('https://player.test/**', (route) => {
+  const u = decodeURIComponent(new URL(route.request().url()).pathname);
+  const f = path.join(site, u);
+  if (!f.startsWith(site) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { missing.push(u); return route.fulfill({ status: 404, body: 'not found' }); }
+  return route.fulfill({ status: 200, contentType: TYPES[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) });
+});
 const logs = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) logs.push(`[${m.type()}] ${m.text().slice(0, 240)}`); });
 page.on('pageerror', (e) => logs.push('[pageerror] ' + String(e.message).slice(0, 300)));
 let ok = false;
 try {
-  if (live) await page.setContent(postHtml); else await page.goto('http://localhost:5575/');
+  const t0 = Date.now();
+  await page.goto('https://post.test/');
   const frame = await (await page.waitForSelector('iframe')).contentFrame();
-  await frame.waitForFunction(() => window.__sfp, null, { timeout: 120000 });
-  const boot = await frame.evaluate(() => ({ ready: __sfp.ready, error: __sfp.error, backend: __sfp.backend, framed: window.top !== window, mode: __sfp.director?.S.mode }));
-  console.log('boot', JSON.stringify(boot));
-  await page.waitForTimeout(2500); await page.screenshot({ path: path.join(out, 'card_asleep.png') });
-  await page.mouse.click(240, 240);
-  await page.waitForTimeout(2400);
-  const after = await frame.evaluate(() => ({ mode: __sfp.director.S.mode, sound: !!window.AudioContext, frames: __sfp.stats().frames }));
+  await page.waitForTimeout(1500); await page.screenshot({ path: path.join(out, 'card_loading.png') });
+  await frame.waitForFunction(() => window.__sfp && (window.__sfp.ready || window.__sfp.error), null, { timeout: +flag('boot', '240') * 1000 });
+  const boot = await frame.evaluate(() => ({ ready: !!__sfp.ready, error: __sfp.error || null, framed: window.top !== window, mode: __sfp.director?.S.mode, info: __sfp.info }));
+  console.log('boot', JSON.stringify(boot), `after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  await page.waitForTimeout(3000); await page.screenshot({ path: path.join(out, 'card_asleep.png') });
+  await page.mouse.click(size / 2, size / 2);
+  for (const s of [4, 7]) { await page.waitForTimeout(s === 4 ? 4000 : 3000); await page.screenshot({ path: path.join(out, `card_woken_${s}s.png`) }); }
+  const after = await frame.evaluate(() => ({ mode: __sfp.director.S.mode, music: __sfp.score?.state, stats: __sfp.stats() }));
   console.log('after tap', JSON.stringify(after));
-  await page.screenshot({ path: path.join(out, 'card_woken.png') });
-  ok = boot.ready && boot.framed && (after.mode === 'waking' || after.mode === 'awake');
+  ok = boot.ready && boot.framed && ['waking', 'awake'].includes(after.mode);
 } catch (e) { console.log('ERROR', String(e.stack || e).slice(0, 600)); }
-console.log(ok ? 'CARD TEST PASSED' : 'CARD TEST FAILED', JSON.stringify(logs.slice(0, 10)));
-await browser.close(); site?.close(); post?.close();
+console.log(ok ? 'CARD TEST PASSED' : 'CARD TEST FAILED', 'missing', JSON.stringify(missing.slice(0, 10)), JSON.stringify(logs.filter((l) => !/powerPreference|renderAsync|deprecated/.test(l)).slice(0, 10)));
+await browser.close();
 process.exit(ok ? 0 : 1);

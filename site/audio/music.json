@@ -1,0 +1,79 @@
+{
+ "sampleRate": 48000,
+ "units": "samples at sampleRate",
+ "key": "D dorian",
+ "meter": "6/8",
+ "barSeconds": 2.5,
+ "barSamples": 120000,
+ "beatSamples": 60000,
+ "crossfadeSamples": 60000,
+ "entryFadeSamples": 576,
+ "loudnessLUFS": {
+  "asleep": -17.02,
+  "awake": -15.54,
+  "wake": -18.37,
+  "settle": -17.29
+ },
+ "files": {
+  "asleep": {
+   "kind": "loop",
+   "bars": 16,
+   "opus": {
+    "file": "asleep.opus",
+    "loopStart": 24000,
+    "loopEnd": 1944000
+   },
+   "m4a": {
+    "file": "asleep.m4a",
+    "loopStart": 24000,
+    "loopEnd": 1944000
+   }
+  },
+  "awake": {
+   "kind": "loop",
+   "bars": 24,
+   "opus": {
+    "file": "awake.opus",
+    "loopStart": 24000,
+    "loopEnd": 2904000
+   },
+   "m4a": {
+    "file": "awake.m4a",
+    "loopStart": 24000,
+    "loopEnd": 2904000
+   }
+  },
+  "wake": {
+   "kind": "transition",
+   "bars": 4,
+   "from": "asleep",
+   "to": "awake",
+   "opus": {
+    "file": "wake.opus",
+    "start": 12000,
+    "end": 492000
+   },
+   "m4a": {
+    "file": "wake.m4a",
+    "start": 12000,
+    "end": 492000
+   }
+  },
+  "settle": {
+   "kind": "transition",
+   "bars": 4,
+   "from": "awake",
+   "to": "asleep",
+   "opus": {
+    "file": "settle.opus",
+    "start": 12000,
+    "end": 492000
+   },
+   "m4a": {
+    "file": "settle.m4a",
+    "start": 12000,
+    "end": 492000
+   }
+  }
+ }
+}

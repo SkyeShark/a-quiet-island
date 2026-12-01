@@ -1,0 +1,324 @@
+// The sea: spectral waves computed on the GPU, drawn to the horizon without repetition.
+//
+//   const ocean = await makeOcean(world, { tier: 'full' });       // adds itself to world.scene
+//   world.onFrame((dt, t) => ocean.update(dt, t));
+//
+//   ocean.setWind({ dirDeg, speed })     the heading the wind blows TOWARD, in degrees from +Z toward +X; m/s at 10 m
+//   ocean.setSwell({ dirDeg, height, period })   the swell's heading, significant height (m) and period (s)
+//   ocean.setSeaState(0..1)              how far the wind sea has grown toward the full sea for its wind
+//                                        (0 ripples, 0.5 a slight sea, 1 fully developed); the swell scales with it
+//   ocean.heightAt(x, z)                 the surface height at a world point: read from the two longest bands' own
+//                                        textures (a few frames old); from a sum of the strongest waves until the
+//                                        first copy has arrived
+//   ocean.setWhitecaps(factor, hold)     more or less foam than the wind alone gives; how fast foam lets go (per second)
+//   ocean.uniforms                       the look: colours, foam, glints, haze, choppiness (TSL uniform nodes; set .value)
+//   ocean.tiers, ocean.tier              the quality tiers and the one in use
+//   ocean.describe()                     the sea in numbers: significant heights, peak period, slope variance
+//   ocean.group                          what was added to the scene
+//   ocean.dispose()
+//
+// How it is made: spectrum.js (the wave model), cascades.js (the transforms), surface.js (mesh and shading).
+//
+// Two layers are designed for and not built. Both are textures anchored in the world (a centre and a size in metres,
+// fading out at their rim), so they sit where the piece's action is and cost nothing elsewhere:
+//
+//   local layer   addLocal({ texture, centre: [x, z], size })
+//       An RGBA half-float texture the piece draws each frame: rgb = extra displacement in metres (x, up, z) of the
+//       still-water point under each texel, a = extra foam cover 0..1. Bodies breaking the surface and a slowly
+//       heaving island write into it (splats, rings, a wake).
+//       Where it joins: surface.js vertexGraph adds rgb to `move` (the sum of the patches' displacement);
+//       fieldGraph adds the layer's own slope (finite differences of its height) to `slope` and its `a` to `held`
+//       (as a negative fold measure, so the foam shading and the lace treat it like any other foam).
+//       heightAt adds its height too, read from the same texture's last readback.
+//
+//   depth layer   setDepth({ texture, centre: [x, z], size })
+//       One channel: the depth of the bottom below the still sea in metres (the island's skirt, the creature under
+//       the surface), drawn once from above or as things move.
+//       Where it joins: shadeGraph mixes `body` toward the bottom's lit colour by exp(-2 depth / k) per channel
+//       (shallow water turns pale and green); `cover` gains foam where depth is less than about one local wave
+//       height (a shore line that breathes with the swell); vertexGraph scales each band's displacement down where
+//       depth is under half that band's shortest wavelength, so waves die against the shore instead of cutting
+//       through it.
+import { THREE } from '../world.js';
+import { parameterBlock, bandMoments, strongestWaves, omega, psi, gauss, loopOmega, LOOP_SECONDS } from './spectrum.js';
+import { makeCascades, makeReader, readPatch } from './cascades.js';
+import { makeSurface, latticeAt } from './surface.js';
+
+// A tier: the patch size N, how many waves the shortest (nHi) and longest (nLo, one entry per band) wavelength of a
+// band fit across its patch, the mesh (quads across a ring, rings, the innermost quad in metres), texture filtering.
+export const TIERS = {
+  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8 },
+  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4 },
+};
+
+const DEFAULTS = {
+  tier: 'full',
+  longest: 420,                 // the longest wave carried, metres
+  wind: { dirDeg: 60, speed: 7 },
+  swell: { dirDeg: 325, height: 0.7, period: 10, spread: 3.2 },
+  seaState: 0.5,
+  depth: 400,
+  choppy: 1.0,
+  whitecaps: 1,                 // a factor on how much of the sea foam covers at a given wind (0: none)
+  cloudShadows: true,           // the sky's clouds shade the key light on the sea
+  plainTiling: false,           // true: every patch read once, repeating (for comparison only)
+  debug: null,
+};
+const GLINT_RATE = 10;          // how many times a second the glints are drawn anew
+const rad = (deg) => deg * Math.PI / 180;
+// how many standard deviations above the mean a normal variable exceeds with probability p (Abramowitz and Stegun 26.2.23)
+const upperTail = (p) => { const t = Math.sqrt(-2 * Math.log(Math.min(0.5, Math.max(1e-12, p)))); return t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t); };
+const half = THREE.DataUtils.fromHalfFloat;
+
+export async function makeOcean(world, options = {}) {
+  const opts = { ...DEFAULTS, ...options, wind: { ...DEFAULTS.wind, ...options.wind }, swell: { ...DEFAULTS.swell, ...options.swell } };
+  const tierName = opts.tier in TIERS ? opts.tier : 'full', tier = TIERS[tierName], N = tier.N;
+  const { uniform } = THREE;
+  const { renderer } = world;
+
+  // the bands: each patch holds nLo of its longest waves and nHi of its shortest, and the next band starts where
+  // this one ends, so patch lengths never divide one another
+  const bands = [];
+  let longest = opts.longest;
+  tier.nLo.forEach((nLo, i) => {
+    const L = nLo * longest, shortest = L / tier.nHi;
+    bands.push({
+      L, kLo: 2 * Math.PI / longest, kHi: 2 * Math.PI / shortest, shortest, longest, seed: 17 + 101 * i,
+      cell: L * 0.61, turn: 0.4 + 1.1 * i,                       // this band's lattice: cell size and heading
+      foam: shortest < 0.1 ? 0 : 1,                              // ripples do not make foam
+      anisotropy: tier.anisotropy,
+      plain: opts.plainTiling,                                   // read each patch once, as it tiles (to see what the lattice removes)
+    });
+    longest = shortest;
+  });
+
+  const state = {
+    windSpeed: opts.wind.speed, windDir: rad(opts.wind.dirDeg), seaState: opts.seaState,
+    swellHeight: opts.swell.height, swellPeriod: opts.swell.period, swellDir: rad(opts.swell.dirDeg), swellSpread: opts.swell.spread,
+    depth: opts.depth, spreadFloor: 0.9, windGain: 1, whitecaps: opts.whitecaps,
+  };
+  const U = {
+    timeStep: uniform(0), timeRest: uniform(0),
+    P0: uniform(new THREE.Vector4()), P1: uniform(new THREE.Vector4()), P2: uniform(new THREE.Vector4()), P3: uniform(new THREE.Vector4()),
+    choppy: uniform(opts.choppy),
+    foamRecover: uniform(0),
+    subVariance: uniform(0.004),                                  // slope variance of the ripples below the last band
+    envClamp: uniform(6),                                         // the sun's own disc is the key light's job, not the mirror's
+    waterColor: uniform(new THREE.Color(0.0045, 0.019, 0.030)),   // what deep water returns of the light that enters it
+    scatterColor: uniform(new THREE.Color(0.010, 0.060, 0.055)),  // the green of light passed through a crest
+    crestHeight: uniform(0.5), crestGlow: uniform(3), bodyGlow: uniform(0.08),   // light through backlit crests; a little of it everywhere
+    glitterGain: uniform(1),                                      // 1: the key light's own strength on the facets
+    cloudShadow: uniform(0.85),                                   // how much of the key light a cloud overhead takes away
+    glintFacet: uniform(1e-6),                                    // the area of one mirroring facet, square metres (smaller: glints merge into a sheen sooner)
+    glintStep: uniform(0), glintBlend: uniform(0), glintFloor: uniform(0.04), glintMax: uniform(250), glintAmount: uniform(1),
+    windAlong: uniform(new THREE.Vector2(0, 1)),                  // the wind's heading as a unit vector (x, z)
+    foamColor: uniform(new THREE.Color(0.60, 0.63, 0.64)),
+    foamStart: uniform(0.42), foamFull: uniform(0.58), foamAmount: uniform(1),   // the held fold measure where foam begins and is solid (set from the wind)
+    meshOffset: uniform(new THREE.Vector2(0, 0)),                 // moves the rings' middle off the camera (the picture must not change: a check)
+    hazeLength: uniform(24000),                                   // metres of air that fade the sea by 1 / e
+    earthRadius: uniform(7.4e6),                                  // with the usual allowance for refraction
+  };
+  let foamRecoverRate = 0.12;                                     // how fast the held fold measure lets go, per second
+  let P = null, wavesDirty = true, now = 0;
+  const applyState = () => {
+    P = parameterBlock(state);
+    U.P0.value.fromArray(P[0]); U.P1.value.fromArray(P[1]); U.P2.value.fromArray(P[2]); U.P3.value.fromArray(P[3]);
+    U.subVariance.value = bandMoments(P, bands[bands.length - 1].kHi, 2 * Math.PI / 0.005, 48, 32).mss;
+    U.windAlong.value.set(P[1][0], P[1][1]);
+    // Whitecaps follow the wind. The share of the sea they cover at this wind speed (Monahan and O'Muircheartaigh's
+    // fit, scaled by the sea's development) picks the fold measure at which foam starts: the held fold measure is
+    // close to normal in its upper tail, with a mean and spread that scale with the foam-making bands' slope.
+    const share = Math.min(0.2, 3.84e-6 * state.windSpeed ** 3.41 * (0.4 + 1.2 * state.seaState) * state.whitecaps);
+    const slope = Math.sqrt(bands.filter((b) => b.foam > 0).reduce((sum, b) => sum + bandMoments(P, b.kLo, b.kHi, 48, 32).mss, 0));
+    const start = share > 0 ? slope * (0.98 + 0.76 * upperTail(share)) : 1e3;
+    U.foamStart.value = start - 0.05;
+    U.foamFull.value = start + 0.11;
+    wavesDirty = true;
+  };
+  applyState();
+
+  const cas = makeCascades({ N, bands, U });
+  const surface = makeSurface(world, { N, cascades: cas.cascades, U, opts: { ...tier, debug: opts.debug, cloudShadows: opts.cloudShadows } });
+  world.scene.add(surface.group);
+  Object.assign(U, { cellSize: surface.cellSize, lightDir: surface.lightDir, lightColor: surface.lightColor });
+
+  // ---- the height of the sea at a point ---------------------------------------------------------------------------------
+  // The long bands carry nearly all the height. Their textures are copied back while heightAt is in use and read
+  // through the same lattice the mesh uses, stepping back once along the horizontal displacement.
+  const long = cas.cascades.filter((c) => c.band.shortest > 1.5).slice(0, 2);
+  let reader = null, lastAsked = -1e9, longWaves = [];
+  const texel = (texels, patch, i, j, out, weight) => {
+    const at = (patch * N * N + (((j % N) + N) % N) * N + (((i % N) + N) % N)) * 4;
+    out[0] += weight * half(texels[at]); out[1] += weight * half(texels[at + 1]); out[2] += weight * half(texels[at + 2]);
+  };
+  const readSea = (texels, x, z, out) => {
+    out[0] = out[1] = out[2] = 0;
+    long.forEach((c, patch) => {
+      const L = c.band.L, { taps, norm } = latticeAt(x, z, c.band);
+      for (const tap of taps) {
+        if (tap.w < 1e-4) continue;
+        const fx = (x / L + tap.ox) * N - 0.5, fz = (z / L + tap.oz) * N - 0.5, i = Math.floor(fx), j = Math.floor(fz), ax = fx - i, az = fz - j, w = tap.w * norm;
+        texel(texels, patch, i, j, out, w * (1 - ax) * (1 - az)); texel(texels, patch, i + 1, j, out, w * ax * (1 - az));
+        texel(texels, patch, i, j + 1, out, w * (1 - ax) * az); texel(texels, patch, i + 1, j + 1, out, w * ax * az);
+      }
+    });
+    return out;
+  };
+  const waveSum = (x, z, out) => {                                // the strongest waves of the long bands, summed directly
+    if (wavesDirty) {
+      longWaves = long.map((c, i) => ({ band: c.band, waves: strongestWaves(P, { N, ...c.band }, i === 0 ? 96 : 64).map((w) => ({ ...w, k: Math.hypot(w.kx, w.kz) })) }));
+      wavesDirty = false;
+    }
+    const lam = U.choppy.value;
+    out[0] = out[1] = out[2] = 0;
+    for (const { band, waves } of longWaves) {
+      const { taps, norm } = latticeAt(x, z, band);
+      for (const tap of taps) {
+        if (tap.w < 1e-4) continue;
+        const ox = x + tap.ox * band.L, oz = z + tap.oz * band.L, weight = tap.w * norm;
+        for (const w of waves) {
+          const th = w.kx * ox + w.kz * oz - w.w * now, c = Math.cos(th), s = Math.sin(th);
+          out[1] += weight * 2 * (w.re * c - w.im * s);
+          const d = -2 * lam * weight * (w.re * s + w.im * c) / w.k;
+          out[0] += d * w.kx; out[2] += d * w.kz;
+        }
+      }
+    }
+    return out;
+  };
+  const scratch = [0, 0, 0];
+  function heightAt(x, z) {
+    lastAsked = performance.now();
+    reader ??= makeReader(renderer, long.map((c) => c.disp), N);
+    const texels = reader.data?.texels;
+    const read = texels ? (px, pz) => readSea(texels, px, pz, scratch) : (px, pz) => waveSum(px, pz, scratch);
+    const first = read(x, z);
+    return read(x - first[0], z - first[2])[1];
+  }
+
+  function update(dt, t) {
+    now = ((t % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS;
+    const turn = now / LOOP_SECONDS, step = Math.floor(turn * 4096);
+    U.timeStep.value = step;
+    U.timeRest.value = turn - step / 4096;
+    U.foamRecover.value = Math.min(dt, 0.1) * foamRecoverRate;
+    const beat = now * GLINT_RATE, whole = Math.floor(beat), part = beat - whole;
+    U.glintStep.value = whole;
+    U.glintBlend.value = part * part * (3 - 2 * part);
+    surface.refreshMirror();
+    cas.run(renderer);
+    if (reader && performance.now() - lastAsked < 2000) reader.request(now);
+  }
+
+  // ---- checks (not used while the piece plays) ----------------------------------------------------------------------------
+  const describe = () => {
+    const from = bands[0].kLo, to = bands[bands.length - 1].kHi;
+    const wind = bandMoments(parameterBlock({ ...state, swellHeight: 0 }), from, to), all = bandMoments(P, from, to);
+    return {
+      windSeaHs: +wind.hs.toFixed(2), totalHs: +all.hs.toFixed(2), peakPeriod: +(2 * Math.PI / P[0][1]).toFixed(2),
+      slopeVariance: +all.mss.toFixed(4), rippleVariance: +U.subVariance.value.toFixed(4),
+    };
+  };
+  // Compares each patch on the GPU with a direct sum of the same waves on the processor, the wave-sum height
+  // estimate with the surface the textures describe, and reports how the held fold measure is distributed.
+  async function check(points = 6) {
+    const report = { bands: [] };
+    await renderer.backend.device.queue.onSubmittedWorkDone();
+    const disp = [], grad = [];
+    for (const c of cas.cascades) {
+      const b = c.band, tex = await readPatch(renderer, c.disp), dk = 2 * Math.PI / b.L, nMax = Math.min(N / 2 - 1, Math.ceil(b.kHi / dk));
+      disp.push(tex); grad.push(await readPatch(renderer, c.grad));
+      const modes = [];
+      for (let m = -nMax; m <= nMax; m++) for (let n = -nMax; n <= nMax; n++) {
+        const kx = n * dk, kz = m * dk, k = Math.hypot(kx, kz);
+        if (k < b.kLo || k >= b.kHi) continue;
+        const [w, dw] = omega(k, state.depth), a = 0.5 * dk * Math.sqrt(psi(kx, kz, w, dw, P)), [gr, gi] = gauss(n, m, b.seed);
+        modes.push([kx, kz, loopOmega(w), gr * a, gi * a, k]);
+      }
+      let worstH = 0, worstX = 0, sumSq = 0, slopeSq = 0;
+      const g = grad[grad.length - 1];
+      for (let i = 0; i < N * N; i++) { sumSq += tex[i * 4 + 1] ** 2; slopeSq += g[i * 4 + 2]; }
+      for (let p = 0; p < points; p++) {
+        const ix = (p * 97 + 13) % N, iz = (p * 61 + 7) % N, x = ix * b.L / N, z = iz * b.L / N;
+        let h = 0, dx = 0;
+        for (const [kx, kz, w, re, im, k] of modes) {
+          const th = kx * x + kz * z - w * now, c = Math.cos(th), s = Math.sin(th);
+          h += 2 * (re * c - im * s);
+          dx += -2 * (re * s + im * c) * kx / k;
+        }
+        worstH = Math.max(worstH, Math.abs(h - tex[(iz * N + ix) * 4 + 1]));
+        worstX = Math.max(worstX, Math.abs(U.choppy.value * dx - tex[(iz * N + ix) * 4]));
+      }
+      const model = bandMoments(P, b.kLo, b.kHi);
+      report.bands.push({
+        L: +b.L.toFixed(2), waves: `${b.shortest.toFixed(3)}..${b.longest.toFixed(1)} m`, modes: modes.length,
+        heightStd: +Math.sqrt(sumSq / (N * N)).toFixed(4), modelStd: +Math.sqrt(model.m0).toFixed(4),
+        slopeVar: +(slopeSq / (N * N)).toFixed(5), modelSlopeVar: +model.mss.toFixed(5),
+        worstHeightError: +worstH.toFixed(5), worstShiftError: +worstX.toFixed(5),
+      });
+    }
+    // the wave-sum estimate against the long bands' textures, and the held fold measure summed the way the shader sums it
+    const raw = (tex, c, x, z, channel) => {
+      const fx = (((x / c.band.L) % 1) + 1) % 1 * N - 0.5, fz = (((z / c.band.L) % 1) + 1) % 1 * N - 0.5, i = Math.floor(fx), j = Math.floor(fz), ax = fx - i, az = fz - j;
+      const at = (ii, jj) => tex[((((jj % N) + N) % N) * N + (((ii % N) + N) % N)) * 4 + channel];
+      return (at(i, j) * (1 - ax) + at(i + 1, j) * ax) * (1 - az) + (at(i, j + 1) * (1 - ax) + at(i + 1, j + 1) * ax) * az;
+    };
+    let err = 0, ref = 0;
+    const folds = [], out = [0, 0, 0];
+    for (let p = 0; p < 20000; p++) {
+      const x = Math.sin(p * 12.9898) * 43758.5453 % 2000, z = Math.cos(p * 78.233) * 12543.123 % 2000;
+      let h = 0, fold = 0;
+      cas.cascades.forEach((c, i) => {
+        const { taps, norm } = latticeAt(x, z, c.band);
+        for (const tap of taps) {
+          if (long.includes(c)) h += tap.w * norm * raw(disp[i], c, x + tap.ox * c.band.L, z + tap.oz * c.band.L, 1);
+          fold -= tap.foam * raw(grad[i], c, x + tap.ox * c.band.L, z + tap.oz * c.band.L, 3);
+        }
+      });
+      folds.push(fold);
+      if (p < 400) { err += (waveSum(x, z, out)[1] - h) ** 2; ref += h * h; }
+    }
+    folds.sort((a, b) => a - b);
+    const pick = (q) => +folds[Math.floor(q * (folds.length - 1))].toFixed(3);
+    report.waveSum = { rmsError: +Math.sqrt(err / 400).toFixed(4), rmsHeight: +Math.sqrt(ref / 400).toFixed(4) };
+    report.heldFold = { p50: pick(0.5), p90: pick(0.9), p99: pick(0.99), p995: pick(0.995), p999: pick(0.999), max: pick(1) };
+    report.foamShare = +(folds.filter((f) => f > (U.foamStart.value + U.foamFull.value) / 2).length / folds.length * 100).toFixed(3);
+    report.sea = describe();
+    return report;
+  }
+
+  // for measurements: one band's displacement or gradient patch as Float32 RGBA, and its strongest waves
+  const debug = {
+    readBand: (i, which = 'disp') => readPatch(renderer, cas.cascades[i][which]),
+    strongest: (i, count = 1) => strongestWaves(P, { N, ...bands[i] }, count),
+  };
+
+  const api = {
+    group: surface.group, update, heightAt, check, describe, debug,
+    uniforms: U, tiers: TIERS, tier: tierName, bands, state,
+    triangles: surface.triangles,
+    setWind({ dirDeg, speed } = {}) {
+      if (dirDeg !== undefined) state.windDir = rad(dirDeg);
+      if (speed !== undefined) state.windSpeed = speed;
+      applyState();
+      return api;
+    },
+    setSwell({ dirDeg, height, period, spread } = {}) {
+      if (dirDeg !== undefined) state.swellDir = rad(dirDeg);
+      if (height !== undefined) state.swellHeight = height;
+      if (period !== undefined) state.swellPeriod = period;
+      if (spread !== undefined) state.swellSpread = spread;
+      applyState();
+      return api;
+    },
+    setSeaState(s) { state.seaState = Math.min(1, Math.max(0, s)); applyState(); return api; },
+    setWhitecaps(factor, holdPerSecond) {                          // more or less foam for the wind; how fast it lets go
+      state.whitecaps = Math.max(0, factor);
+      if (holdPerSecond !== undefined) foamRecoverRate = holdPerSecond;
+      applyState();
+      return api;
+    },
+    dispose() { surface.dispose(); cas.dispose(); reader?.dispose(); },
+  };
+  return api;
+}

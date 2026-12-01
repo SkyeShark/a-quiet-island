@@ -1,0 +1,240 @@
+// The direction: what the piece does by itself, and what it does when it is touched.
+//
+//   asleep    the island alone: a slow orbit, the title, the hour, a hint. Now and then it stirs in its sleep.
+//   waking    a touch: colour runs through the rock, the camera goes to the eye as it opens, then pulls far back
+//             while the arms come up round the island.
+//   awake     a held finger on the sea is where the arms reach; the wide shot drifts.
+//   settling  left alone for a few seconds: the arms slide under, the eye closes, the orbit returns. Asleep again.
+//
+// Hands off, it is a video; hands on, a game; let go, and it goes back to being a video.
+//
+// The director owns the camera and tells the parts what to do through small calls, all optional, so a page can run
+// it with any subset of them:
+//   kraken.set({ wake, rise, flush, reach })   wake 0..1 the eye, rise 0..1 the arms, flush 0..1 the skin's colour,
+//                                              reach a point on the sea (THREE.Vector3) or null
+//   kraken.eyeWorld(toward, out)               the eye nearer to `toward`, in world space
+//   kraken.stir(kind)                          a movement in its sleep: 'tip' | 'glow' | 'shift'
+//   ocean.touch(point, strength)               a ring on the water
+//   score.to(state)                            'asleep' | 'waking' | 'awake' | 'settling'
+import { THREE } from '../world.js';
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+const span = (t, a, b) => clamp01((t - a) / (b - a));
+
+// The waking and the settling keep time with the music. Each is a four-bar passage (10 s); the times below are
+// seconds from the passage's first bar line. Five seconds into the wake the tune reaches the note it has withheld
+// all through the sleep: that is where the eye opens. On the tenth second the awake state's first bar begins: by
+// then the arms are up and the camera has pulled back.
+export const TIMES = {
+  lineAfterTouch: 0.9,               // without sound: how long after a touch the passage is taken to begin
+  toEye: 3.4,                        // the camera's travel to where the eye will come up, from the touch
+  lids: [1.8, 3.6],                  // the lids open, still under the sea and unseen
+  eye: [4.0, 6.3],                   // the head lifts: the open eye breaks the surface at about 5 s
+  leaveEye: 6.6, toWide: 3.6,        // the camera leaves the eye and pulls back
+  rise: [5.6, 10.4],                 // the arms come up
+  awakeAt: 10.0,
+  idleBeforeSleep: 7.0,
+  sink: [0.0, 7.0],                  // settling: the arms go under
+  duck: [4.0, 7.0],                  // the head sinks back, the eye still open
+  close: [7.0, 9.0],                 // the lids close under the sea
+  fade: [2.0, 9.0],                  // the colour drains back to rock
+  asleepAt: 10.0,
+  stirEvery: [24, 40],               // seconds between movements in its sleep
+};
+
+// the bearing (from the island's middle) the poster was taken from: south-south-west, the low sun behind the camera
+export const POSTER_ANGLE = Math.atan2(-62, -167);
+
+export function makeDirector(world, { kraken = null, ocean = null, score = null, input = null, words = null, islandAt = new THREE.Vector3() } = {}) {
+  const { camera, params } = world;
+  const S = { mode: 'asleep', t: 0, wake: 0, rise: 0, flush: 0, lift: 0, lids: 0, idle: 0, orbit: POSTER_ANGLE, wideAngle: 0, woken: 0, nextStir: 18, held: false };
+  const reach = new THREE.Vector3(), eye = new THREE.Vector3(12, 0, 30), tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+  const hold = params.get('hold');   // ?hold=orbit|eye|wide keeps one shot, for stills
+  if (params.has('orbit')) S.orbit = (+params.get('orbit') * Math.PI) / 180;
+  // where the eye nearer to a point is, when it has risen: the eye's own place at rest, carried up by the lift
+  const liftMax = kraken?.measures?.liftMax ?? 13;
+  function eyeNear(toward, out) {
+    if (!kraken?.eyes) return out;
+    const a = kraken.eyes.L.centre(tmp), b = kraken.eyes.R.centre(tmp2);
+    return out.copy(a.distanceToSquared(toward) < b.distanceToSquared(toward) ? a : b);
+  }
+
+  // ---- shots: each gives where the camera stands, what it looks at, and its lens ----
+  const shot = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 34 };
+  const from = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 34 }, to = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 34 };
+  const shots = {
+    // asleep: a slow circle round the island, low over the water. It starts where the poster was taken
+    // (POSTER_ANGLE), so the still the page shows while it loads fades straight into the moving piece.
+    orbit(o) {
+      const a = S.orbit;
+      o.pos.set(islandAt.x + Math.sin(a) * 178, 15 + Math.sin(world.t * 0.11) * 1.5, islandAt.z + Math.cos(a) * 178);
+      o.look.set(islandAt.x, 6, islandAt.z); o.fov = 28;
+    },
+    // waking: low over the water off the island's bow, on a long lens, where the eye will come up
+    eye(o) {
+      const out = tmp.set(eye.x, 0, eye.z - islandAt.z); const d = out.length() || 1; out.multiplyScalar(1 / d);
+      const side = S.eyeSide || 1, c = Math.cos(0.5 * side), s = Math.sin(0.5 * side);
+      o.pos.set(eye.x + (out.x * c - out.z * s) * 132, 9, eye.z + (out.x * s + out.z * c) * 132);
+      o.look.set(eye.x, 4, eye.z); o.fov = 20;
+    },
+    // awake: far back and higher, the whole animal and its island in one frame
+    wide(o) {
+      const a = S.wideAngle;
+      o.pos.set(Math.sin(a) * 640, 96 + Math.sin(world.t * 0.07) * 6, Math.cos(a) * 640);
+      o.look.set(0, 42, -10); o.fov = 36;
+    },
+  };
+  // a narrow frame (a square card, a tall phone) keeps what a wide frame sees across: it opens the lens instead
+  const lens = (fov) => {
+    if (camera.aspect >= 1.5) return fov;
+    return Math.min(78, (2 * Math.atan(Math.tan((fov * Math.PI) / 360) * 1.5 / camera.aspect) * 180) / Math.PI);
+  };
+  // The camera travels between two places round the island, never through it: the angle about the island's axis, the
+  // distance from it and the height are eased separately.
+  function swing(a, b, k, out) {
+    const ra = Math.hypot(a.x, a.z), rb = Math.hypot(b.x, b.z);
+    const ta = Math.atan2(a.x, a.z);
+    let d = Math.atan2(b.x, b.z) - ta;
+    d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;      // the short way round
+    const r = ra + (rb - ra) * k, t = ta + d * k;
+    return out.set(Math.sin(t) * r, a.y + (b.y - a.y) * k, Math.cos(t) * r);
+  }
+  // a change of shot eases from wherever the camera is at that moment (`from`) to the new shot, which keeps moving
+  let cut = { name: 'orbit', t: 1e9, dur: 1 };
+  shots.orbit(shot);
+  function go(name, dur) {
+    if (cut.name === name) return;
+    from.pos.copy(shot.pos); from.look.copy(shot.look); from.fov = shot.fov;
+    cut = { name, t: 0, dur };
+  }
+
+  function enter(mode) {
+    S.mode = mode; S.t = 0;
+    score?.to?.(mode);
+    if (mode === 'waking') {
+      S.woken++;
+      eyeNear(camera.position, eye);
+      // stand on the side of the eye the camera is already on, and pull back to the wide shot on that same side
+      S.eyeSide = Math.sign(eye.x * (camera.position.z - islandAt.z) - (eye.z - islandAt.z) * camera.position.x) || 1;
+      shots.eye(to);
+      S.wideAngle = Math.atan2(to.pos.x, to.pos.z) + 0.3 * S.eyeSide;
+      input?.capture?.(true);
+      words?.show('hint', false); words?.show('title', false); words?.show('again', false);
+    }
+    if (mode === 'awake') { S.idle = 0; if (S.woken === 1) words?.flash('lead', 5); }
+    if (mode === 'settling') { input?.capture?.(false); words?.show('lead', false); }
+    if (mode === 'asleep') { S.nextStir = world.t + 14; words?.flash('again', 4.5); }
+  }
+
+  // where a point of the screen meets the sea
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  function seaPoint(x, y, out) {
+    ndc.set(x, y); ray.setFromCamera(ndc, camera);
+    const o = ray.ray.origin, d = ray.ray.direction;
+    let k = d.y < -1e-4 ? -o.y / d.y : 1e9;
+    k = Math.min(k, 1400);
+    out.set(o.x + d.x * k, 0, o.z + d.z * k);
+    const r = Math.hypot(out.x, out.z); if (r > 900) out.multiplyScalar(900 / r);
+    return out;
+  }
+
+  input?.on('tap', (x, y) => {
+    seaPoint(x, y, reach); ocean?.touch?.(reach, 1);
+    if (S.mode === 'asleep') enter('waking');
+    else if (S.mode === 'settling') S.again = true;        // it finishes sinking, then comes straight back up
+    else S.idle = 0;
+  });
+  input?.on('shake', () => { if (S.mode === 'asleep') enter('waking'); });
+
+  // seconds since the first bar line of the passage now playing; without sound, since a nominal line after the touch
+  function sinceLine(kind) {
+    const p = score?.passage;
+    if (score?.ready && p && p.kind === kind && score.now() < p.endsAt + 30) return score.now() - p.lineAt;
+    return S.t - TIMES.lineAfterTouch;
+  }
+
+  function update(dt) {
+    S.t += dt;
+    S.orbit += dt * ((Math.PI * 2) / 150);
+    S.wideAngle += dt * ((Math.PI * 2) / 420);
+    const down = !!input?.state.down;
+    if (down) { seaPoint(input.state.x, input.state.y, reach); S.idle = 0; }
+
+    if (S.mode === 'asleep') {
+      const k = Math.min(1, dt * 1.5);
+      S.wake -= S.wake * k; S.rise -= S.rise * k; S.flush -= S.flush * k * 0.6; S.lift -= S.lift * k; S.lids -= S.lids * k;
+      go('orbit', 5);
+      if (world.t > S.nextStir) { kraken?.stir?.(['tip', 'glow', 'shift'][Math.floor(Math.random() * 3)]); S.nextStir = world.t + TIMES.stirEvery[0] + Math.random() * (TIMES.stirEvery[1] - TIMES.stirEvery[0]); }
+    } else if (S.mode === 'waking') {
+      const u = sinceLine('wake');
+      S.flush = Math.max(S.flush, ease(span(S.t, 0.1, 4.6)) * 0.85);       // the colour answers the touch at once
+      S.lids = Math.max(S.lids, ease(span(u, TIMES.lids[0], TIMES.lids[1])));
+      S.wake = Math.max(S.wake, ease(span(u, TIMES.lids[0], TIMES.eye[1])));
+      S.lift = Math.max(S.lift, ease(span(u, TIMES.eye[0], TIMES.eye[1])));
+      S.rise = Math.max(S.rise, ease(span(u, TIMES.rise[0], TIMES.rise[1])));
+      if (u < TIMES.leaveEye) go('eye', TIMES.toEye); else go('wide', TIMES.toWide);
+      if (u > TIMES.awakeAt) enter('awake');
+    } else if (S.mode === 'awake') {
+      S.wake = 1; S.lids = 1; S.lift += (1 - S.lift) * Math.min(1, dt * 1.2);
+      S.rise += (1 - S.rise) * Math.min(1, dt * 1.2); S.flush += ((down ? 1 : 0.7) - S.flush) * Math.min(1, dt * 1.5);
+      go('wide', 3.6);
+      if (!down) S.idle += dt;
+      if (S.idle > TIMES.idleBeforeSleep) enter('settling');
+    } else if (S.mode === 'settling') {
+      const v = sinceLine('settle');
+      S.rise = Math.min(S.rise, 1 - ease(span(v, TIMES.sink[0], TIMES.sink[1])));
+      S.lift = Math.min(S.lift, 1 - ease(span(v, TIMES.duck[0], TIMES.duck[1])));     // the head goes under, eye open
+      S.lids = Math.min(S.lids, 1 - ease(span(v, TIMES.close[0], TIMES.close[1])));   // and closes out of sight
+      S.wake = Math.min(S.wake, 1 - ease(span(v, TIMES.duck[0], TIMES.close[1])));
+      S.flush = Math.min(S.flush, 1 - ease(span(v, TIMES.fade[0], TIMES.fade[1])));
+      if (v > 0.5) go('orbit', 6.5);
+      if (v > TIMES.asleepAt) { enter('asleep'); if (S.again) { S.again = false; enter('waking'); } }
+    }
+    S.held = down && S.mode === 'awake';
+    kraken?.set?.({ wake: S.wake, rise: S.rise, flush: S.flush, lift: S.lift, eye: S.lids, reach: S.held ? reach : null });
+    // the eye shot aims at where the eye is now: its place at rest carried up by the lift so far
+    if (S.mode === 'waking' && kraken?.eyes) eyeNear(camera.position, eye);
+
+    // the camera: the current shot, eased in from wherever the last one left it; a tilted phone leans the view
+    if (hold && shots[hold]) { shots[hold](shot); }
+    else {
+      cut.t += dt;
+      shots[cut.name](to);
+      const k = ease(cut.t / cut.dur);
+      if (k < 1) { swing(from.pos, to.pos, k, shot.pos); shot.look.lerpVectors(from.look, to.look, k); shot.fov = from.fov + (to.fov - from.fov) * k; }
+      else { shot.pos.copy(to.pos); shot.look.copy(to.look); shot.fov = to.fov; }
+    }
+    if (!world.hasFixedCamera) {
+      camera.position.copy(shot.pos);
+      const tilt = input?.tilt;
+      if (tilt?.ok) { camera.position.x += tilt.yaw * 26 * Math.cos(S.orbit); camera.position.z -= tilt.yaw * 26 * Math.sin(S.orbit); camera.position.y = Math.max(3, camera.position.y + tilt.pitch * 16); }
+      camera.lookAt(shot.look);
+      const f = lens(shot.fov);
+      if (Math.abs(camera.fov - f) > 0.01) { camera.fov = f; camera.updateProjectionMatrix(); }
+    }
+
+    // words: the title once, then the hint; both make way the moment it is touched
+    if (S.mode === 'asleep' && S.woken === 0) {
+      words?.show('title', world.t > 1.2 && world.t < 7.5);
+      words?.show('clock', world.t > 2.5 && world.t < 15);
+      words?.show('hint', world.t > 9.5 && world.t < 40);
+    } else words?.show('clock', false);
+  }
+
+  world.onFrame(update);
+  if (params.get('wake') === '1') enter('waking');
+  return { S, enter, seaPoint, shots, update, reach, wake: () => { if (S.mode !== 'waking' && S.mode !== 'awake') enter('waking'); }, settle: () => enter('settling') };
+}
+
+// The few words on screen. Each is an element whose opacity the director sets; a flash shows one for some seconds.
+export function makeWords(ids = ['title', 'hint', 'lead', 'again', 'clock']) {
+  const el = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
+  const until = {};
+  return {
+    el,
+    show(id, on) { const e = el[id]; if (!e || until[id] > performance.now()) return; const v = on ? '1' : '0'; if (e.style.opacity !== v) e.style.opacity = v; },
+    flash(id, seconds) { const e = el[id]; if (!e) return; e.style.opacity = '1'; until[id] = performance.now() + seconds * 1000; setTimeout(() => { until[id] = 0; e.style.opacity = '0'; }, seconds * 1000); },
+    text(id, s) { if (el[id]) el[id].textContent = s; },
+  };
+}

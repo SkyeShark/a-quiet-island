@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>A Quiet Island: the forest</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #05080c; overflow: hidden; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #veil { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #05080c; color: #cfd6dc; font: 14px Georgia, serif; letter-spacing: 0.08em; transition: opacity 1.2s ease; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "../three/build/three.webgpu.js",
+  "three/webgpu": "../three/build/three.webgpu.js",
+  "three/tsl": "../three/build/three.tsl.js",
+  "three/addons/": "../three/addons/",
+  "npm:three@0.184.0": "../three/build/three.webgpu.js",
+  "npm:three@0.184.0/webgpu": "../three/build/three.webgpu.js",
+  "npm:three@0.184.0/tsl": "../three/build/three.tsl.js",
+  "npm:three@0.184.0/addons/": "../three/addons/",
+  "lil-gui": "../src/forest/lil-gui-stub.js"
+} }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="veil"></div>
+<script type="module" src="../src/forest/page.js"></script>
+</body>
+</html>

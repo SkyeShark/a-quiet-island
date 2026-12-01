@@ -1,74 +1,79 @@
 # A Quiet Island
 
-A **short form playable**: a small piece of real-time 3D that sits in a social feed and plays like a short video,
-until you touch it.
+A **short form playable**: a piece of real-time 3D that sits in a social feed and plays like a short video, until
+you touch it.
 
 **Play it:** https://skyeshark.github.io/a-quiet-island/
 
-A small forested island rests on an open sea. Left alone, it is a calm shot that loops: a slow orbit, swell on the
-shore, a music box somewhere. Touch it, and an eye opens at the waterline. The island is the back of a sleeping sea
-creature, the island-fish of the medieval bestiaries (the aspidochelone, Jasconius, the zaratan). It lifts its head,
-calls, and swims where you hold your finger on the water. Let go, and it settles back to sleep.
+*Work in progress: the piece is being finished in the open. What is here runs; parts of it are still being made.*
 
-- The sky runs on **your clock and date**: the sun and moon stand where they stand for you, and the moon keeps its
-  phase. Open it at night and the water it disturbs glows.
-- **Every island is different.** Each visit grows one from a new seed; `?seed=7` brings a particular one back.
-- **Sound starts with your first touch** and is made on the spot: sea, wind, birds, the creature's call, and one
-  theme in D Lydian that is a music-box lullaby while the island sleeps and a full melody while it swims. There are
-  no audio files.
-- On a phone, opened at its own address, **tilting** leans the view while the horizon stays level, and a shake wakes it.
+A small island of red granite rests on an open northern sea, a few pines and birches on it, under a sky that runs on
+your own clock. Left alone it is a quiet shot: a slow circle round the island, the swell, a fiddle over a drone.
+The island is the back of a kraken asleep just under the surface, and two rocks off its bow are its eyes. Touch it,
+and colour runs through the rock; on the note the music has kept back all through the sleep, an eye opens at the
+waterline and the head lifts; arms rise out of the sea around the island. Hold a finger on the sea and it reaches
+for you. Let go, and it settles back to sleep.
 
 ## What a short form playable is
 
-1. It **plays by itself** like a video the moment it starts: a directed camera, timed events, sound.
+1. It **plays by itself** like a video from the moment it starts: a directed camera, timed events, sound.
 2. It **answers touch at any moment**, and what is on screen really changes.
 3. It **returns to the cut** when you let go.
 4. It is **one address**: it runs inside a post, full screen on a phone, or anywhere a frame goes.
-5. It is **computed where you are**, so it can know your clock, be seeded so no two are alike, and be remixed.
-6. It is **short and light**: this one is about 0.4 MB over the wire and has no loading screen to speak of.
+5. It is **computed where you are**: it knows your clock, and the light is the light of your hour.
 
-Hands off, it is a video. Hands on, it is a game. In this piece that switch is the story: asleep is the video,
-awake is the playable.
+Hands off, it is a video. Hands on, it is a game.
 
 ## How it is made
 
-- [three.js](https://threejs.org) r184: the WebGPU renderer, with its WebGL 2 backend where WebGPU is missing. All
-  materials are TSL node materials, so both backends draw the same piece.
-- **The creature** is a whale from the [eidoverse-video](https://github.com/SkyeShark/eidoverse-video) creature
-  builder (`makeCreature`, fish stance, aquatic mammal), scaled up a hundred and fifty times and flattened into a
-  broad back. `vendor/eidoverse/` holds that module and the loft helper it uses, unmodified. This piece adds the
-  lids, the painted eye that follows a point, and a neck that lifts the eyes into the air.
-- **The sea** (`src/ocean.js`) is a sum of Gerstner waves on a polar grid that follows the camera. Normals, foam and
-  colour are worked out per pixel from the same waves; each wave fades out before it gets finer than a pixel. It
-  mirrors the sky function it is given, so the clouds in the water are the clouds in the sky.
-- **The sky** (`src/sky.js`) places the sun and moon from the clock, keys its colours to the sun's height, and
-  drifts one layer of cloud.
-- **The land** (`src/island.js`) is a seeded heightfield with a beach rim, rock on the steep ground and a few
-  hundred trees.
-- **The director** (`src/director.js`) is the whole grammar: asleep, waking, awake, settling, and the camera for each.
-- **The score** (`src/audio.js`) is WebAudio: filtered noise, a few oscillators, one generated room.
+Every part comes from an open-source project of ours, running live in the page on three.js r184 (WebGPU, TSL):
+
+- **The sky** is the [eidoverse-video](https://github.com/SkyeShark/eidoverse-video) engine's own Earth sky:
+  volumetric clouds, the sun and the moon where they stand for your hour, stars, weather. The engine's modules were
+  written for its renderer under Deno; `src/host.js` gives them what they expect in a page (three and TSL on one
+  global, their file reads answered from fetched files), so they run unchanged.
+- **The sea** (`src/ocean/`) is new: a directional wind sea and a long swell synthesised by FFT on the GPU in four
+  wavelength bands, each read through a warped lattice with random offsets so it never repeats; normals, glitter
+  and foam are worked out per pixel from the same waves and filtered by distance, and the horizon meets the sky's
+  own colour.
+- **The island** was made with the terrain tool of eidoverse-video's Blender edition: its coast, erosion and
+  breakup stages shaped the granite; its scan-based surface material, shore zonation and masks came out with the
+  meshes (`src/island/`).
+- **The trees** are grown by [SeedThree](https://github.com/SkyeShark/SeedThree), drawn with its own instanced
+  forest, impostors and wind, planted where the terrain tool left soil (`src/forest/`).
+- **The kraken** is the octopus of eidoverse-video's creature creator (`eidoverse/bestiary`), loaded through its
+  own runtime at 450 times life size; `src/kraken/` poses its arms and eyes.
+- **The music** was composed for the piece (D Dorian, 6/8) and rendered with eidoverse-video's synthesis kit: an
+  asleep state and an awake state of one theme, and the passages between them, joined on bar lines
+  (`src/direct/score.js` plays them; the waking keeps time with the music).
+- **The direction** (`src/direct/director.js`) is the whole grammar: asleep, waking, awake, settling, and the
+  camera for each. The finishing chain (`src/post.js`) is the engine's: N8AO ambient occlusion, bloom, FXAA.
+
+It needs a browser with WebGPU (Chrome or Edge, Safari 26). Sound starts with your first touch.
 
 ## Address switches
 
 | | |
 |---|---|
-| `?seed=7` | which island |
-| `?time=17.5` | the hour of day, instead of your clock (`&day=172` for the day of the year) |
-| `?webgl=1` | use the WebGL 2 backend even where WebGPU exists |
-| `?tier=0` | the lighter settings phones get (`1` = desktop) |
-| `?manual=1` | no loop of its own; frames are stepped from outside through `window.__sfp` |
+| `?time=17.5` | the hour of day, instead of your clock |
+| `?clouds=stratus` | `cumulus` (the default), `stratus`, `cirrus`, `clear`; `?weather=rain` for a weather state |
+| `?wake=1` | wake at once |
+| `?hold=orbit` | keep one shot: `orbit`, `eye` or `wide` |
+| `?tone=agx` | AgX instead of ACES tone mapping |
+| `?words=0` | no words on screen |
+| `?post=0` | no finishing chain |
+| `?parts=ocean,island` | draw only some parts: `ocean`, `kraken`, `island`, `forest` |
 
-## Run it yourself
+## This repository
 
-`node tools/serve.mjs` serves this folder at http://127.0.0.1:8994/play.html (any static file server does the same).
-Nothing needs building to run it.
-
-`node tools/build.mjs https://<you>.github.io/<repo>` writes `dist/`: the player, plus an `index.html` that carries
-the card tags for a post. The workflow in `.github/workflows/pages.yml` does this on every push and publishes the
-result with GitHub Pages.
-
-`tools/shoot.mjs` walks the piece through its states in headless Chrome and saves stills; `tools/audio_render.mjs`
-renders the score to a WAV. Both need `playwright-core` (point `PLAYWRIGHT_CORE` at it) and Chrome.
+- `stage.html` and `src/` are the piece. `site/` is the published piece: `tools/build.mjs` builds it from the
+  page and the exact list of files the page loaded in a recorded run, taking every engine and SeedThree file as
+  their public repositories have it. `play.html` is the player a post's card frames; `index.html` is the same page
+  with the card's tags.
+- `tools/look.mjs` opens a page in headless Chrome and saves stills; every request is answered from disk (this
+  folder, an eidoverse-video checkout and a SeedThree checkout found beside it), so nothing is served.
+- `tools/card_test.mjs` runs the published player inside a frame with the limits a post's card has.
+- `tools/pack_assets.mjs` brings the parts' exports into `assets/`.
 
 ## Putting a playable in a post
 
@@ -86,6 +91,3 @@ On X, a link whose page carries player-card tags is shown as a frame onto the pl
 What the frame gives a page, as X's web client builds it today: sound may start and fullscreen is allowed; pop-ups
 are allowed; motion sensors, pointer lock, dialogs and downloads are not; and the frame is never taller than square.
 A platform can also decide to show such a card as a plain link, so the link page here is the whole piece too.
-
-`node tools/card_test.mjs` runs the built player inside a frame with those same limits and checks that it starts and
-answers a tap.
