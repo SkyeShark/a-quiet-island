@@ -95,7 +95,7 @@ async function boot() {
     const grow = () => makeForest(world, {
       heightAt: island.heightAt, cover: island.cover, bounds: island.bounds,
       seed: num('seed', 7), trees: num('trees', undefined), scrub: num('scrub', undefined), shrubs: num('shrubs', undefined), heath: num('heath', undefined),
-      windDeg: num('prevailing', 0), quality, live: params.get('live') === '1',
+      windDeg: num('prevailing', 0), quality, live: params.get('live') === '1', nightFill: params.get('nightfill') !== '0',
       // ?mix=pineOld,juniper: only those designs (their weights as in the skerry's mix)
       mix: params.get('mix') ? SKERRY_MIX.filter((m) => params.get('mix').split(',').includes(m.design)) : undefined,
       onStage: (name, i, of) => say(`${name}  ${i} / ${of}`),

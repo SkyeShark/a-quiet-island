@@ -5,9 +5,7 @@ you touch it.
 
 **Play it:** https://skyeshark.github.io/a-quiet-island/
 
-*Work in progress: the piece is being finished in the open. What is here runs; parts of it are still being made.*
-
-A small island of red granite rests on an open northern sea, a few pines and birches on it, under a sky that runs on
+A small island of red granite rests on an open northern sea, Scots pines and birches on it, under a sky that runs on
 your own clock. Left alone it is a quiet shot: a slow circle round the island, the swell, a fiddle over a drone.
 The island is the back of a kraken asleep just under the surface, and two rocks off its bow are its eyes. Touch it,
 and colour runs through the rock; on the note the music has kept back all through the sleep, an eye opens at the
@@ -35,17 +33,28 @@ Every part comes from an open-source project of ours, running live in the page o
 - **The sea** (`src/ocean/`) is new: a directional wind sea and a long swell synthesised by FFT on the GPU in four
   wavelength bands, each read through a warped lattice with random offsets so it never repeats; normals, glitter
   and foam are worked out per pixel from the same waves and filtered by distance, and the horizon meets the sky's
-  own colour.
+  own colour. Two more layers know the bodies in it. Over the bottom (the island's rock, the animal's head and back)
+  the waves feel the depth and die on the shore, the shallows take the colour of what is under them, and broken foam
+  laces the waterline after each surge. A small sea of its own round the animal gives every arm a collar, a wake and
+  the heave of what rises or sinks. And water pours white off whatever comes out of the sea (GPU spray particles,
+  after the engine's shallow-water spray). At night the animal's lights pool on the water.
 - **The island** was made with the terrain tool of eidoverse-video's Blender edition: its coast, erosion and
   breakup stages shaped the granite; its scan-based surface material, shore zonation and masks came out with the
   meshes (`src/island/`).
-- **The trees** are grown by [SeedThree](https://github.com/SkyeShark/SeedThree), drawn with its own instanced
-  forest, impostors and wind, planted where the terrain tool left soil (`src/forest/`).
+- **The trees** are grown by [SeedThree](https://github.com/SkyeShark/SeedThree) and shaped through its own controls:
+  Scots pines, a few Norway spruces in the hollows, birches, rowan and alder, and juniper, crowberry and bilberry
+  closing the heath. They are baked once with SeedThree's tools into the files the page loads, drawn with its card
+  material, impostors and wind, and planted where the terrain tool left soil (`src/forest/`).
 - **The kraken** is the octopus of eidoverse-video's creature creator (`eidoverse/bestiary`), loaded through its
-  own runtime at 450 times life size; `src/kraken/` poses its arms and eyes.
+  own runtime at 450 times life size. `src/kraken/` poses its arms through their rise and their reach, gives it an
+  eye with a slit pupil that follows the light, turrets that are rock while it sleeps, small movements in its sleep,
+  and lights in its skin at night.
 - **The music** was composed for the piece (D Dorian, 6/8) and rendered with eidoverse-video's synthesis kit: an
   asleep state and an awake state of one theme, and the passages between them, joined on bar lines
   (`src/direct/score.js` plays them; the waking keeps time with the music).
+- **The sound of the place** under the music is made of real field recordings, each CC0 or in the public domain: a
+  sea loop for each state, sample-aligned and crossfaded as the animal wakes and sleeps, and single sounds for a
+  touch, the head breaking the surface, an arm coming up or going under, a bird (`src/sound/`).
 - **The direction** (`src/direct/director.js`) is the whole grammar: asleep, waking, awake, settling, and the
   camera for each. The finishing chain (`src/post.js`) is the engine's: N8AO ambient occlusion, bloom, FXAA.
 

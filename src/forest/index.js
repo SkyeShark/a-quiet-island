@@ -94,10 +94,13 @@ function registerLook(d) {
   if (d.look && !ST.SPECIES[key]) ST.SPECIES[key] = { ...base, foliage: { ...base.foliage, ...d.look } };
   return key;
 }
+// A look's barkTint colours its wood (the bark material's colour, which SeedThree's own Bark tint dial sets and its
+// forest twin copies): set before anything is baked or planted from the bag.
+const tintBark = (d) => (a) => { if (d.look?.barkTint != null) a.barkMat?.color?.set(d.look.barkTint); return a; };
 const bags = new Map();
 function bagOf(d, sun) {
   const key = registerLook(d);
-  if (!bags.has(key)) bags.set(key, ST.buildAssets({ species: key, loadTexture, assetsDir: assetsUrl(), sunLight: sun }));
+  if (!bags.has(key)) bags.set(key, ST.buildAssets({ species: key, loadTexture, assetsDir: assetsUrl(), sunLight: sun }).then(tintBark(d)));
   return bags.get(key);
 }
 
@@ -124,7 +127,7 @@ function barkBagOf(d, sun) {
   const key = registerLook(d);
   if (!barkBags.has(key)) {
     barkBags.set(key, ST.buildAssets({ species: key, loadTexture: barkOnly, assetsDir: 'assets', sunLight: sun, coverageMips: false })
-      .then((a) => { barkReady.add(a); return a; }));
+      .then(tintBark(d)).then((a) => { barkReady.add(a); return a; }));
   }
   return barkBags.get(key);
 }
@@ -132,7 +135,12 @@ function barkBagOf(d, sun) {
 const impostorSize = (d, q) => ({ ...(q.impostor[d.far ?? 'large'] ?? q.impostor.large), ...(d.impostor ?? {}) });
 
 /**
- * A design (species.js) as SeedThree's own species object, shaped through its control vocabulary.
+ * A design (species.js) as SeedThree's own species object, shaped through its control vocabulary: the species' own
+ * controls (src/ui/controls.js controlsFromSpecies) with the design's `controls` set over them (its sliders: height,
+ * crownShape, branchDensity, branchAngle, gnarliness, trunks, trunkThickness, leafSize, leavesPerBranch; its per-level
+ * paramOverrides; the growth force forceDirX/Y/Z and forceStrength; leafAngle, leafStart, leafSizeVar), applied by
+ * applySpeciesControls. `params` carries what the vocabulary has no control for (where the crown starts, whorls, the
+ * leader's end ...).
  * @param {object} q  the quality: its switchAt (the far level's distance multiplier), fullCards (the card rung keeps
  *   every twig: preserveLod2Tips), crossedCards (each twig's card a crossed pair: crossedLod2Cards)
  */
@@ -147,7 +155,8 @@ export function shapeDesign(d, q = {}) {
     preserveLod2Tips: d.fullCards ?? q.fullCards ?? base.preserveLod2Tips,
     crossedLod2Cards: d.crossedCards ?? q.crossedCards ?? base.crossedLod2Cards,
   };
-  return { preset, shaped: ST.applySpeciesControls(preset, ST.controlsFromSpecies(preset)) };
+  const controls = { ...ST.controlsFromSpecies(preset), ...structuredClone(d.controls ?? {}) };
+  return { preset, shaped: ST.applySpeciesControls(preset, controls) };
 }
 
 // How wide a tree's foot is (its trunk's flare and its base splits): shrubs keep no room round their stems.
@@ -226,7 +235,7 @@ async function growDesign(world, id, d, q) {
 function loadDesign(world, id, d, q, base) {
   const { preset, shaped } = shapeDesign(d, q);
   return loadBakedDesign({
-    base, id, shaped, design: d, cards: q.near && !!d.near, designKey: designKey(preset, d.seed ?? 1),
+    base, id, shaped, design: d, cards: q.near && !!d.near, designKey: designKey(shaped, d.seed ?? 1),
     assets: () => barkBagOf(d, world.sun),
   }).then((e) => Object.assign(e, { species: preset }));
 }
@@ -309,6 +318,45 @@ function followLight(world) {
   if (lightDir.lengthSq() > 1e-8) ST.sunDirectionUniform.value.copy(lightDir.normalize());
 }
 
+// ---- the night's fill ----------------------------------------------------------------------------------------------
+// By day the sky (the hemisphere light and the environment map) fills what the sun does not reach with about a fifth
+// of the sun's own light: the under-wood keeps its form. At night the sky gives about a twentieth of the moon's light
+// and the environment is dark, so whatever the moon's shadow covers, the lower half of the wood and the ground under
+// it, is black: foliage reflects a tenth of what the pale granite does, and under the crowns it gets almost nothing.
+// So at night the forest's materials take a fill of the moon's and the night sky's light (an irradiance, as three's
+// Lambert term takes it: albedo x E / pi), and the moon's shadow lets a share of its light through, which is the
+// ground's fill under the trees. Set on the orbit at 23:30 so that the lower wood takes the share of the crowns' light
+// it takes by day (0.2, linear; the finishing chain's ambient occlusion darkens it too), the crowns' tops still the
+// brightest; both fade in as the sun goes under.
+export const NIGHT = {
+  fill: 3.0,          // the foliage's and the wood's added irradiance, a share of the key light (the moon)
+  skyFill: 14,        // and of the night sky (the hemisphere light), which is dim
+  shadowLift: 0.82,   // the share of the moon's light its shadow lets through
+};
+const nightFill = THREE.uniform(new THREE.Color(0, 0, 0));
+const filled = new WeakSet();
+function takeFill(objects) {
+  for (const root of [].concat(objects)) root.traverse((o) => {
+    for (const m of [].concat(o.material ?? [])) {
+      if (!m?.isNodeMaterial || filled.has(m) || m.emissiveNode) continue;
+      m.emissiveNode = THREE.diffuseColor.rgb.mul(nightFill);
+      m.needsUpdate = true;
+      filled.add(m);
+    }
+  });
+}
+const fillColor = new THREE.Color(), skyColor = new THREE.Color();
+function followNight(world, { shadow = true } = {}) {
+  const s = world.sky?.sunDir;
+  const night = s ? smooth(0.02, 0.16, -s.y) : 0;
+  const { sun, hemi } = world;
+  fillColor.copy(sun.color).multiplyScalar(sun.intensity * NIGHT.fill);
+  if (hemi) fillColor.add(skyColor.copy(hemi.color).multiplyScalar(hemi.intensity * NIGHT.skyFill));
+  nightFill.value.copy(fillColor).multiplyScalar(night / Math.PI);
+  if (shadow && sun.castShadow) sun.shadow.intensity = 1 - NIGHT.shadowLift * night;
+  return night;
+}
+
 /**
  * The wind every SeedThree plant in the page sways in (its shared uniforms).
  * @param {object} w  { dirDeg: the heading it blows toward, degrees from +X toward +Z; strength: 0 (still) .. 1;
@@ -380,17 +428,20 @@ function readBounds(b) {
 }
 
 // Where each layer may stand, from the island's cover masks (its terrain tool's): trees root in the deep pockets of
-// soil (tree_root); scrub and shrubs on soil and heath, and juniper also in the crevices of bare rock; the heath on
-// soil and heath. Without masks, one `mask` for every layer.
+// soil (tree_root); scrub and shrubs on soil and heath, and juniper also in the crevices of bare rock; the mats (low
+// juniper, crowberry) on the soil and heath outside the wood and into the rock's crevices; the heath on soil and heath.
+// Without masks, one `mask` for every layer.
 function layerMasks(o) {
   const c = o.cover;
-  if (!c?.treeRoot) { const m = o.mask ?? (() => 1); return { tree: m, scrub: m, shrub: m, heath: m }; }
+  if (!c?.treeRoot) { const m = o.mask ?? (() => 1); return { tree: m, scrub: m, shrub: m, mat: m, heath: m }; }
   const zero = () => 0;
   const root = c.treeRoot, soil = c.soil ?? zero, heath = c.heath ?? zero, rock = c.rock ?? zero;
+  const crevice = (x, z) => rock(x, z) * smooth(0.05, 0.3, root(x, z) + heath(x, z) + soil(x, z));
   return {
     tree: (x, z) => root(x, z),
     scrub: (x, z) => Math.min(1, Math.max(root(x, z), soil(x, z) + 0.8 * heath(x, z))),
-    shrub: (x, z) => Math.min(1, Math.max(root(x, z), soil(x, z) + heath(x, z), 0.35 * rock(x, z) * smooth(0.05, 0.3, root(x, z) + heath(x, z) + soil(x, z)))),
+    shrub: (x, z) => Math.min(1, Math.max(root(x, z), soil(x, z) + heath(x, z), 0.35 * crevice(x, z))),
+    mat: (x, z) => Math.min(1, Math.max((soil(x, z) + heath(x, z)) * (1 - 0.75 * smooth(0.35, 0.75, root(x, z))), 0.45 * crevice(x, z))),
     heath: (x, z) => Math.min(1, Math.max(root(x, z), soil(x, z) + heath(x, z))),
   };
 }
@@ -445,13 +496,15 @@ function joinNearCards(p, parent) {
  * @param {(x: number, z: number) => number} [o.mask]  without `cover`: 0..1, where plants may stand (1 everywhere)
  * @param {object} [o.bounds]   the island's extent on the ground: { minX, maxX, minZ, maxZ } (also a Box3, or { x: [a, b], z: [a, b] })
  * @param {number} [o.seed=1]
- * @param {number} [o.trees=150] [o.scrub=150] [o.shrubs=170] [o.heath=800]  about how many of each layer
+ * @param {number} [o.trees=150] [o.scrub=150] [o.shrubs=170] [o.mats=300] [o.heath=900]  about how many of each layer
  * @param {number} [o.windDeg=0]  the heading the prevailing wind blows toward, degrees from +X toward +Z: it shaped
  *        the trees (the weather side is lower, and its wind-shaped pines lean away from it) and is the wind's first heading
  * @param {string|object} [o.quality='auto']  'full' | 'light' | 'auto' (autoTier), or a QUALITY entry's fields
  * @param {boolean} [o.live=false]  grow and bake every design in the page instead of loading the baked files
  * @param {string} [o.baked]    the tier's folder of baked designs (default: assets/forest/<tier>/)
- * @param {boolean} [o.shadow=true]  keep the sun's shadow frame on the plants as the group moves (setupSunShadow first)
+ * @param {boolean} [o.shadow=true]  keep the sun's shadow frame on the plants as the group moves (setupSunShadow first),
+ *        and at night let a share of the moon through its shadow (NIGHT.shadowLift)
+ * @param {boolean} [o.nightFill=true]  at night the forest's materials take the moon's and the night sky's fill (NIGHT)
  * @param {Array<{design, weight}>} [o.mix=SKERRY_MIX]
  * @param {(what: string, done: number, of: number) => void} [o.onStage]  called as each design is ready
  * @returns {Promise<{ group, tier, update(dt, t), setWind({ dirDeg, strength, speed }), stats(), gpuMemory(), dispose(), plants, entries }>}
@@ -499,7 +552,7 @@ export async function makeForest(world, o = {}) {
     flagged: !!e.design.flagged, footRadius: e.footRadius,
   }));
   const stand = (x, z) => 0.65 * noise(x / 17, z / 17, seed + 31) + 0.35 * noise(x / 7, z / 7, seed + 37);
-  const treeKinds = kindsOf('tree'), scrubKinds = kindsOf('scrub'), shrubKinds = kindsOf('shrub'), heathKinds = kindsOf('heath');
+  const treeKinds = kindsOf('tree'), scrubKinds = kindsOf('scrub'), shrubKinds = kindsOf('shrub'), matKinds = kindsOf('mat'), heathKinds = kindsOf('heath');
   // trees in the deep pockets of soil, fewer and smaller on the weather side
   const trees = scatterLayer({
     ground, layer: 'tree', kinds: treeKinds, target: o.trees ?? 150, seed: seed * 4 + 1, windDeg, minSpacing: 2.2, clear: 0.4, sink: 0.25, lowerUpwind: 0.3,
@@ -515,19 +568,31 @@ export async function makeForest(world, o = {}) {
     },
   });
   const woody = trunks.concat(scrub.plants.map((t) => ({ x: t.x, z: t.z, r: 0.35 + 0.25 * t.r })));
-  // shrubs: juniper out on the heath and the rock's crevices, raspberry in the wood's gaps and at its edge
+  // shrubs: juniper out on the heath and the rock's crevices, raspberry in the wood's gaps and at its edge; close
+  // enough that their crowns meet
   const shrubs = scatterLayer({
-    ground, layer: 'shrub', kinds: shrubKinds, target: o.shrubs ?? 170, seed: seed * 4 + 2, windDeg, minSpacing: 1.1, clear: 0.55, sink: 0.03, keepOff: woody,
+    ground, layer: 'shrub', kinds: shrubKinds, target: o.shrubs ?? 170, seed: seed * 4 + 2, windDeg, minSpacing: 1.1, clear: 0.32, sink: 0.03, keepOff: woody,
     cover: (x, z, g) => {
       const under = crownCover(trees.plants, x, z, 1);
       return smooth(0.08, 0.35, g.mask) * (1 - smooth(0.9, 1.4, g.slope)) * (1 - 0.7 * under) * (0.4 + 0.6 * noise(x / 9, z / 9, seed + 41));
     },
   });
-  // the heath under the trees and the scrub
-  const heathCount = Math.round((o.heath ?? 800) * (q.heath ?? 1));
+  // the mats: low juniper and crowberry over the open soil and heath outside the wood, each grown into its
+  // neighbours (they may overlap: a mat is a closed cover, not a set of separate crowns), thinning only at the
+  // mask's edge and under the trees
+  const mats = scatterLayer({
+    ground, layer: 'mat', kinds: matKinds, target: o.mats ?? 300, seed: seed * 4 + 4, windDeg, minSpacing: 0.8, clear: 0.1, sink: 0.04, keepOff: trunks,
+    cover: (x, z, g) => {
+      const under = crownCover(trees.plants, x, z, 0.5);
+      return smooth(0.06, 0.32, g.mask) * (1 - smooth(0.85, 1.35, g.slope)) * (1 - 0.85 * under) * (0.6 + 0.4 * noise(x / 6, z / 6, seed + 47));
+    },
+  });
+  // the heath under the trees and the scrub, and on the open soil among the mats
+  const heathCount = Math.round((o.heath ?? 900) * (q.heath ?? 1));
   const heath = scatterLayer({
-    ground, layer: 'heath', kinds: heathKinds, target: heathCount, seed: seed * 4 + 3, windDeg, minSpacing: 0.5, clear: 0.35, sink: 0.02, keepOff: trunks.map((t) => ({ ...t, r: t.r * 0.7 })),
-    cover: (x, z, g) => smooth(0.1, 0.4, g.mask) * (1 - smooth(0.8, 1.3, g.slope)) * (0.04 + 0.96 * Math.max(crownCover(trees.plants, x, z, 4), 0.6 * crownCover(scrub.plants, x, z, 2))),
+    ground, layer: 'heath', kinds: heathKinds, target: heathCount, seed: seed * 4 + 3, windDeg, minSpacing: 0.5, clear: 0.3, sink: 0.02, keepOff: trunks.map((t) => ({ ...t, r: t.r * 0.7 })),
+    cover: (x, z, g) => smooth(0.1, 0.4, g.mask) * (1 - smooth(0.8, 1.3, g.slope))
+      * (0.04 + 0.96 * Math.max(crownCover(trees.plants, x, z, 4), 0.6 * crownCover(scrub.plants, x, z, 2), 0.4 * crownCover(mats.plants, x, z, 1.5))),
   });
   const tPlanted = performance.now();
 
@@ -589,12 +654,13 @@ export async function makeForest(world, o = {}) {
         }
       }
     });
+    if (o.nightFill !== false) takeFill(forest.group);
     forest.group.name = `forest_${name}`;
     const layer = { name, forest, scatter, kinds, planted: perSpecies, bands: { ...ST.FOREST_BANDS, ...bands }, nearStep: opts.nearStep ?? 6, rest: data.slice(), idx: new Int32Array(count), lastNear: null };
     layers.push(layer);
     return layer;
   };
-  addLayer('trees', [{ kinds: treeKinds, scatter: trees }, { kinds: scrubKinds, scatter: scrub }, { kinds: shrubKinds, scatter: shrubs }], KEEP_ALL);
+  addLayer('trees', [{ kinds: treeKinds, scatter: trees }, { kinds: scrubKinds, scatter: scrub }, { kinds: shrubKinds, scatter: shrubs }, { kinds: matKinds, scatter: mats }], KEEP_ALL);
   const heathLayer = addLayer('heath', [{ kinds: heathKinds, scatter: heath }], HEATH_BANDS, { nearStep: 3 });
   // the heath lies in the trees' shade; a bush a hand high need not cast its own
   if (heathLayer) heathLayer.forest.group.traverse((m) => { if (m.isMesh) m.castShadow = false; });
@@ -613,7 +679,7 @@ export async function makeForest(world, o = {}) {
   // the sphere the sun's shadow frame holds: every plant, with its height (the group's own frame)
   const hold = { centre: new THREE.Vector3(), radius: 10, world: new THREE.Vector3() };
   {
-    const all = [...trees.plants, ...scrub.plants, ...shrubs.plants];
+    const all = [...trees.plants, ...scrub.plants, ...shrubs.plants, ...mats.plants];
     const box = new THREE.Box3();
     for (const t of all) box.expandByPoint(new THREE.Vector3(t.x, t.y, t.z));
     box.getCenter(hold.centre);
@@ -717,6 +783,7 @@ export async function makeForest(world, o = {}) {
 
   const update = () => {
     followLight(world);
+    followNight(world, { shadow: o.shadow !== false });
     group.updateWorldMatrix(true, false);
     delta.multiplyMatrices(group.matrixWorld, placedInv);
     if (!placedOnce || farFrom(delta)) {
@@ -805,7 +872,7 @@ export async function makeForest(world, o = {}) {
       tris += 2 * s.impostorSlots;
     }
     return {
-      tier, baked: !o.live, trees: trees.count, scrub: scrub.count, shrubs: shrubs.count, heath: heath.count,
+      tier, baked: !o.live, trees: trees.count, scrub: scrub.count, shrubs: shrubs.count, mats: mats.count, heath: heath.count,
       lod2Now: lod2, impostorSlots: impostors, forestTriangles: tris,
       loadSeconds: +((tGrown - t0) / 1000).toFixed(2), plantMs: Math.round(tPlanted - tGrown), buildMs: Math.round(tBuilt - tPlanted),
       fileMB: +(entries.reduce((a, e) => a + (e.fileBytes ?? 0), 0) / 1048576).toFixed(2),
@@ -827,7 +894,7 @@ export async function makeForest(world, o = {}) {
     nearRung(on) { nearOn = !!on; lastLens = -1; },
     /** SeedThree's band colours: the near (LOD2) trees red, the impostors by band. */
     showBands(on) { for (const l of layers) l.forest.setDebug(on); },
-    plants: { trees: trees.plants, scrub: scrub.plants, shrubs: shrubs.plants, heath: heath.plants },
+    plants: { trees: trees.plants, scrub: scrub.plants, shrubs: shrubs.plants, mats: mats.plants, heath: heath.plants },
   };
 }
 
@@ -841,9 +908,9 @@ export async function bakeDesign(world, id, { quality = 'full' } = {}) {
   const tier = tierOf(quality), q = QUALITY[tier], d = DESIGNS[id];
   if (!d) throw new Error(`forest: no design '${id}'`);
   const e = await growDesign(world, id, d, q);
-  const { preset } = shapeDesign(d, q);
+  const { shaped } = shapeDesign(d, q);
   const record = bakeRecord(e, {
-    roughness: e.roughness, cardTop: q.cardTop, withCards: q.near && !!d.near, designKey: designKey(preset, d.seed ?? 1), tier, refFov: REF_FOV,
+    roughness: e.roughness, cardTop: q.cardTop, withCards: q.near && !!d.near, designKey: designKey(shaped, d.seed ?? 1), tier, refFov: REF_FOV,
   });
   // the species it grew from, and the bark maps its near rung draws with (the bake's scripts ship copies of them)
   record.meta.speciesKey = d.species;

@@ -1,9 +1,9 @@
 {
- "format": "quiet-island-forest-design/1",
+ "format": "quiet-island-forest-design/2",
  "design": "juniper",
  "species": "Skerry Juniper",
  "tier": "full",
- "designKey": "6b519b2a",
+ "designKey": "11d794bc",
  "plant": {
   "height": 1.3022361993789673,
   "boxRadius": 1.1275555659085512,
@@ -35,11 +35,11 @@
   "radius": 1.2622223119417328,
   "height": 1.3022361993789673,
   "opacity": 0.6825511879317296,
-  "gain": 0.9822285152775201,
+  "gain": 0.9985224714522655,
   "calibration": {
-   "gain": 0.9822285152775201,
+   "gain": 0.9985224714522655,
    "rungPx": 62895,
-   "impostorPx": 64033,
+   "impostorPx": 62988,
    "size": 220,
    "distance": 16.960146765704813
   },

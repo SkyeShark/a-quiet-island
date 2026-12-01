@@ -44,7 +44,12 @@ export function makeVeil(world, { bed, U, size = 512, linger = 7 }) {
     // (the lace texture's tile holds nine cells: a tile 10 m across the fall line and 45 m down it gives runnels about
     // a metre apart and several long, sliding down at about a metre a second)
     const fall = dot(xz, down).sub(b.mul(1.3));
-    const flow = vec2(dot(xz, across).div(10), fall.sub(time.mul(1.2)).div(45)).toVar();
+    // the runnels wander as they run (their place across the slope drifts with the distance down it, a slow meander
+    // and a quicker one), so the near-constant fall line of a steep skirt does not rule them straight
+    const sideways = dot(xz, across).toVar();
+    const meander = lace.sample(vec2(sideways.div(37), fall.div(23))).r.sub(0.5).mul(2.6)
+      .add(lace.sample(vec2(sideways.div(11), fall.div(6.5)).add(0.5)).r.sub(0.5).mul(0.7));
+    const flow = vec2(sideways.add(meander).div(6.5), fall.sub(time.mul(1.2)).div(38)).toVar();
     const streak = lace.sample(flow).r.mul(0.7).add(lace.sample(flow.mul(vec2(2.3, 1.9)).add(0.41)).r.mul(0.3)).toVar();
     // the water is heaviest just after the bottom comes out and low down, near the sea; it drains to a wet film,
     // then to nothing

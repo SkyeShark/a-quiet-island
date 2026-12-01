@@ -38,7 +38,7 @@ async function boot() {
   if (want.has('ocean')) {
     say('the sea');
     const { makeOcean } = await import('./ocean/index.js');
-    ocean = await makeOcean(world, { tier: world.params.get('sea') || 'full' });
+    ocean = await makeOcean(world, { tier: world.params.get('sea') || 'auto' });   // auto: light where the main pointer is a finger
     world.onFrame((dt, t) => ocean.update(dt, t));
   }
   // The animal loads after everything else is drawing (loadKraken, below). Until it is in, the island rests on a
@@ -97,6 +97,10 @@ async function boot() {
   const input = makeInput(canvas);
   const score = makeScore();
   const place = makeSound();                               // the place's own sound under the music (named so: `sound` is the button)
+  // both fetched and decoded now, behind the veil, into an audio context that waits for a touch: made from the touch
+  // itself, the context held the page still for half a second, and the music came a moment after the wake began
+  score.prepare();
+  if (score.context) place.prepare({ context: score.context, output: score.output });
   const director = makeDirector(world, { input, words, score, sound: place, ocean, kraken: null, islandAt: ISLAND_AT });
   world.onFrame((dt) => place.update(dt));
   // the first touch starts the sound (browsers allow it no sooner) and, at the piece's own address, asks for tilt
@@ -132,9 +136,15 @@ async function boot() {
     post = await makePost(world);
     world.draw = () => post.render();
   }
-  // ?precompile=1: the scene's pipelines built in parallel before the first frame, for the finishing chain's target
+  // ?precompile=1: the parts' pipelines built together in the background before the first frames, instead of each on
+  // the first frame that draws it, one after another. One frame of the sky alone comes first: it makes the render
+  // contexts of the finishing chain and the sun's shadow, which the compile files its work under. Not yet the
+  // default: measured only with other GPU work running, it was not clearly faster.
   if (post && world.params.get('precompile') === '1') {
     say('the shaders');
+    const parts = [ocean?.group, carrier].filter(Boolean), was = parts.map((g) => g.visible);
+    parts.forEach((g) => { g.visible = false; });
+    try { await world.frame(1 / 60); } finally { parts.forEach((g, i) => { g.visible = was[i]; }); }
     try { await post.compile(world.scene); } catch (e) { console.warn('compile ahead failed', e); }
   }
   say('');

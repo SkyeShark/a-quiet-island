@@ -1,9 +1,9 @@
 {
- "format": "quiet-island-forest-design/1",
+ "format": "quiet-island-forest-design/2",
  "design": "bilberry",
  "species": "Skerry Bilberry",
  "tier": "full",
- "designKey": "1fed017f",
+ "designKey": "f1076686",
  "plant": {
   "height": 0.5715642627328634,
   "boxRadius": 0.48203277424909174,
@@ -35,11 +35,11 @@
   "radius": 0.5927991975104708,
   "height": 0.5715642627328634,
   "opacity": 0.4901143790849672,
-  "gain": 1.313969235082109,
+  "gain": 1.3324343098590397,
   "calibration": {
-   "gain": 1.313969235082109,
+   "gain": 1.3324343098590397,
    "rungPx": 77493,
-   "impostorPx": 58976,
+   "impostorPx": 58159,
    "size": 271,
    "distance": 6.453773467362065
   },

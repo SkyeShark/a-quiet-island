@@ -10,16 +10,30 @@
 // over one beat from that line; the next loop enters on the passage's `end` with a 12 ms fade; a passage is never
 // faded, its tail rings on over the next state.
 //
-// Sound may only start from a touch: start() is safe to call from every pointer event. The director keeps time with
-// the music through line(): the moment (in this object's clock, now()) of the bar line of the passage in progress.
+// Sound may only start from a touch: start() is safe to call from every pointer event. prepare() makes the audio
+// context and fetches and decodes every file ahead of it (making a context can hold the page for half a second, and the
+// files take a moment more), so that the touch only resumes the context and starts the sources. The director keeps
+// time with the music through line(): the moment (in this object's clock, now()) of the bar line of the passage in
+// progress.
 export function makeScore({ base = new URL('../../audio/', import.meta.url), volume = 0.9 } = {}) {
-  let ctx = null, master = null, meta = null, muted = false;
+  let ctx = null, master = null, meta = null, muted = false, loading = null, begun = false;
   const buffers = {};
   let loop = null;                 // the looping state now sounding: { name, source, gain, t0 }  (t0: its bar 1 line)
   let state = 'asleep', wanted = 'asleep', wantedAt = 0;
   let passage = null;              // { kind, lineAt, endsAt }
   const fmt = (() => { try { return new Audio().canPlayType('audio/ogg; codecs=opus') ? 'opus' : 'm4a'; } catch { return 'm4a'; } })();
   const sec = (samples) => samples / meta.sampleRate;
+
+  // the context and the master bus (a context made before a touch waits, suspended, until a touch resumes it)
+  function open() {
+    if (ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    // 48 kHz like the files: a device whose output runs at 96 or 192 kHz would otherwise hold every decoded sound
+    // at two or four times the size
+    try { ctx = new AC({ latencyHint: 'playback', sampleRate: 48000 }); } catch { ctx = new AC({ latencyHint: 'playback' }); }
+    master = ctx.createGain(); master.gain.value = muted ? 0 : volume; master.connect(ctx.destination);
+  }
 
   async function load() {
     meta = await (await fetch(new URL('music.json', base))).json();
@@ -75,17 +89,24 @@ export function makeScore({ base = new URL('../../audio/', import.meta.url), vol
     // the passage in progress, or the last one played: { kind: 'wake' | 'settle', lineAt, endsAt } in now()'s clock
     get passage() { return passage; },
     passageSeconds: 10,
+    // the context made and every file fetched and decoded, before any touch; nothing sounds until start()
+    prepare() {
+      open();
+      if (ctx && !loading) loading = load();
+      return loading ? loading.then(() => true, (e) => { console.warn('score:', e); return false; }) : Promise.resolve(false);
+    },
     async start() {
-      if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      // 48 kHz like the files: a device whose output runs at 96 or 192 kHz would otherwise hold every decoded sound
-      // at two or four times the size
-      try { ctx = new AC({ latencyHint: 'playback', sampleRate: 48000 }); } catch { ctx = new AC({ latencyHint: 'playback' }); }
-      master = ctx.createGain(); master.gain.value = muted ? 0 : volume; master.connect(ctx.destination);
+      if (begun) { if (ctx?.state === 'suspended') ctx.resume(); return; }
+      begun = true;
+      open();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') ctx.resume();           // within the touch that allows it
       try {
-        await load();
+        await (loading ||= load());
         api.passageSeconds = sec(meta.files.wake[fmt].end - meta.files.wake[fmt].start);
+        // a touch on the sleeping piece is nearly always a tap, which wakes it as the finger lifts: wait a moment for
+        // that, so that the first thing heard is the wake from its top, not a beat of the asleep music before it
+        if (wanted === 'asleep') await new Promise((r) => setTimeout(r, 350));
         if (wanted === 'waking' && performance.now() - wantedAt < 2500) {
           // the very touch that started the sound also woke it: the wake passage plays from its top, with no loop to leave
           const f = meta.files.wake[fmt], line = ctx.currentTime + sec(f.start) + 0.06;

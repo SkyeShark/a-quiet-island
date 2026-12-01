@@ -15,6 +15,7 @@
 //                      z wash, w shed
 //   bed.sample(xz)     TSL, any stage (an explicit level, so compute too): the texel at a world point
 //   bed.heightNode(xz) TSL: the bottom's height at a world point
+//   bed.level(xz)      TSL: the water's level there from the swell (the long bands, through the mesh's own lattice)
 import { THREE } from '../world.js';
 import { latticeNodes } from './surface.js';
 
@@ -176,6 +177,8 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
   const api = {
     texture: tex, spillTexture: spillTex, origin, span, size,
     sample, spill, heightNode: (xz) => sample(xz).x,
+    // the water's level at a world point from the swell (TSL, any stage)
+    level: (xz) => (long.length ? levelAt(xz) : float(0)),
     get active() { return slots.some((s) => s.source); },
     objects: () => slots.filter((s) => s.source?.object).map((s) => s.source.object),
     set(sources) {

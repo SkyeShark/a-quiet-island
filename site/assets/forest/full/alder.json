@@ -1,9 +1,9 @@
 {
- "format": "quiet-island-forest-design/1",
+ "format": "quiet-island-forest-design/2",
  "design": "alder",
  "species": "Skerry Alder",
  "tier": "full",
- "designKey": "538125f3",
+ "designKey": "48e9f72c",
  "plant": {
   "height": 2.790717113763094,
   "boxRadius": 1.5164749873802066,
@@ -35,11 +35,11 @@
   "radius": 1.885582101016478,
   "height": 2.790717113763094,
   "opacity": 0.3854341736694732,
-  "gain": 1.4082232820066332,
+  "gain": 1.3989381446032336,
   "calibration": {
-   "gain": 1.4082232820066332,
+   "gain": 1.3989381446032336,
    "rungPx": 29796,
-   "impostorPx": 21159,
+   "impostorPx": 21299,
    "size": 177,
    "distance": 31.50603235438967
   },

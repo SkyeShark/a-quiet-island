@@ -3,7 +3,8 @@
 // under, a fingertip on the sea. Every sound is a real recording, cut and mixed (audio/sound/sound.json).
 //
 //   const sound = makeSound();                                   // base: the folder holding sound.json
-//   sound.start({ context: score.context, output: score.output }); // from a touch, once score.start() has made them
+//   sound.prepare({ context: score.context, output: score.output }); // before any touch: fetched and decoded, silent
+//   sound.start({ context: score.context, output: score.output });   // from a touch
 //   sound.to(mode)                    // the director's states: 'asleep' | 'waking' | 'awake' | 'settling'
 //   sound.play(name, { gain, pan })   // 'rise' | 'arm' | 'sink' | 'touch' | 'bird'; pan -1 (left) .. 1 (right)
 //   sound.watch({ kraken, camera })   // from then on an arm breaking the surface plays 'arm', one going under 'sink'
@@ -28,7 +29,7 @@ const FIRST_FADE = 2.5;                        // the very first start of the so
 const ARM = { every: 0.1, quiet: 1.5, near: 300 };   // how often the arms are looked at (s), the least time between two sounds of one arm (s), the distance (m) inside which an arm is heard at full level
 
 export function makeSound({ base = new URL('../../audio/sound/', import.meta.url), volume = 1 } = {}) {
-  let ctx = null, bus = null, meta = null, ready = false, loading = null;
+  let ctx = null, bus = null, meta = null, ready = false, loading = null, starting = null;
   let muted = false, paused = false, mode = 'asleep', modeAt = 0;
   const buffers = {}, beds = {}, last = {};
   let share = { t0: 0, g0: 0, t1: 0, g1: 0 };  // the awake loop's share of the ambience over time (the audio clock)
@@ -134,15 +135,25 @@ export function makeSound({ base = new URL('../../audio/sound/', import.meta.url
     get meta() { return meta; },
     // the awake loop's share of the ambience at a time on the audio clock (now if none is given)
     share: (t) => (ctx && ready ? shareAt(t ?? ctx.currentTime) : 0),
-    // join the music's audio context and master bus. Safe to call from every touch; resolves once the sound is playing
-    start({ context, output } = {}) {
+    // join the music's audio context and master bus and fetch and decode every sound, before any touch; nothing plays
+    prepare({ context, output } = {}) {
       if (ctx || !context) return loading;
       ctx = context;
       bus = ctx.createGain();
       bus.gain.value = 0;
       bus.connect(output || ctx.destination);
-      loading = load().then(begin).catch((e) => console.warn('sound:', e));
+      loading = load();
+      loading.catch((e) => console.warn('sound:', e));
       return loading;
+    },
+    // start playing (from a touch; prepare() first if it was not called). Safe to call from every touch; resolves once
+    // the sound is playing
+    start({ context, output } = {}) {
+      if (starting) return starting;
+      if (!ctx) api.prepare({ context, output });
+      if (!loading) return null;
+      starting = loading.then(begin).catch((e) => console.warn('sound:', e));
+      return starting;
     },
     to(m) {
       mode = m;

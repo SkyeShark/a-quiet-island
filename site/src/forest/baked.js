@@ -22,8 +22,10 @@
 import { THREE } from '../world.js';
 import * as ST from './seedthree.js';
 
-export const FORMAT = 'quiet-island-forest-design/1';
+// 2: a card view carries its normal map's common facing (normalMean) and a variant the way down in its card frame (down)
+export const FORMAT = 'quiet-island-forest-design/2';
 const CARD_INSTANCES = 4096; // SeedThree's card quads carry per-instance buffers this long (branch-cards.js)
+const CARD_RELIEF = 1.5;     // how much of the leaves' own normal relief a card shades with (1: as baked)
 
 // ---- reading ------------------------------------------------------------------------------------------------------
 
@@ -119,13 +121,16 @@ function cardGeometry(quad, normal, rng, twin, [u0, v0, u1, v1]) {
 // atlas per map (a row per variant: its front view, then its side view), each level of the atlas made of the cards'
 // own levels of SeedThree's chains, so every card of the design draws with one material: the forest then draws a
 // tree's foliage with one bucket instead of one per card picture (index.js joins them), and compiles one of each.
+// SeedThree's card material takes each view's common facing off its normal detail (makeCardMaterial's normalMean: the
+// front view's leaves face +Z, the side view's +X); one material draws every view here, so each view's facing is taken
+// off its own texels instead, which is the same sum.
 async function loadCards(base, id, C, shaped) {
   const [c, n, a] = await Promise.all(['c', 'n', 'a'].map((k) => picture(`${base}${id}.cards.${k}.webp`)));
   const cells = [];
   C.variants.forEach((v, row) => { cells.push({ row, col: 0, d: v.front }); if (v.side) cells.push({ row, col: 1, d: v.side }); });
   const cols = Math.max(...cells.map((x) => x.col)) + 1, rows = C.variants.length;
   const cw = cells[0].d.rects[0].w, ch = cells[0].d.rects[0].h;
-  const atlas = (count, from, srgb) => {
+  const atlas = (count, from, srgb, fix = null) => {
     const L = Math.min(...cells.map((x) => count(x.d.levels)));
     const levels = [];
     for (let k = 0; k < L; k++) {
@@ -133,29 +138,42 @@ async function loadCards(base, id, C, shaped) {
       const out = new Uint8Array(W * h * rows * 4);
       for (const x of cells) {
         const lv = gather(x.d.rects[k], from);
+        fix?.(x.d, lv.data);
         for (let y = 0; y < lv.height; y++) out.set(lv.data.subarray(y * lv.width * 4, (y + 1) * lv.width * 4), ((x.row * h + y) * W + x.col * w) * 4);
       }
       levels.push({ data: out, width: W, height: h * rows });
     }
     return ST.mipChainTexture(levels, { srgb });
   };
+  // A view's normal texels without its common facing (decoded as byte / 127.5 - 1, the mean is a byte offset), and
+  // the leaves' own relief that remains taken up by CARD_RELIEF: from the eye shot on, a card is drawn from its coarser
+  // levels, where the filtering has averaged most of that relief away and the crown would shade as one smooth dome.
+  const offFacing = (view, d) => {
+    const o = (view.normalMean ?? [0, 0, 0]).map((v) => v * 127.5);
+    for (let i = 0; i < d.length; i += 4) {
+      for (let ch = 0; ch < 3; ch++) d[i + ch] = Math.max(0, Math.min(255, Math.round(127.5 + (d[i + ch] - 127.5 - o[ch]) * CARD_RELIEF)));
+    }
+  };
   // colour and coverage; the normal; one map for the roughness (green, where three reads it) and the translucency
   // (red, where the card materials read it)
   const rt = atlas((l) => Math.min(l.rough, l.trans), [[a, 2], [a, 1], 0, 255], false);
   const textures = {
     albedo: atlas((l) => l.albedo, [[c, 0], [c, 1], [c, 2], [a, 0]], true),
-    normal: atlas((l) => l.normal, [[n, 0], [n, 1], [n, 2], 255], false),
+    normal: atlas((l) => l.normal, [[n, 0], [n, 1], [n, 2], 255], false, offFacing),
     rough: rt, trans: rt,
   };
   const centerUniform = THREE.uniform(new THREE.Vector3());
   const rng = new ST.Rng(`${shaped.name}:cards:thickness`);
   const shade = shaped.foliage?.selfShadowFloor != null ? { transmit: shaped.foliage.transmit, selfShadowFloor: shaped.foliage.selfShadowFloor } : {};
   const material = ST.makeCardMaterial(textures, centerUniform, { noFlutter: !!shaped.crossedLod2Cards, ...shade });
+  // a crossed pair's views sway as one (the grove's twin then draws them without flutter, as SeedThree's own bake marks them)
+  if (C.variants.some((v) => v.side)) material.userData.pairedView = true;
   const cell = (row, col) => [col / cols, row / rows, (col + 1) / cols, (row + 1) / rows];
   const variants = C.variants.map((v, row) => {
     const geometry = cardGeometry(v.front.quad, [0, 0, 1], rng, null, cell(row, 0));
     const side = v.side ? { geometry: cardGeometry(v.side.quad, [1, 0, 0], rng, geometry, cell(row, 1)), material, textures } : null;
-    return { geometry, material, textures, side, chordLen: v.chordLen, minY: v.minY, floorMin: v.floorMin };
+    // down: a twig grown in place for its bake hangs its leaves toward the ground again when placed (buildCardFoliage)
+    return { geometry, material, textures, side, chordLen: v.chordLen, minY: v.minY, floorMin: v.floorMin, down: v.down ? new THREE.Vector3(...v.down) : null };
   });
   const set = { variants, centerUniform, foliageOnly: C.foliageOnly, preserveGuideLength: C.preserveGuideLength, gravityAligned: C.gravityAligned, floorMin: C.floorMin };
   return { cards: { byLevel: new Map([[C.setKey, set]]), variants, centerUniform }, bytes: c.bytes + n.bytes + a.bytes };
@@ -274,13 +292,14 @@ export function bakeRecord(e, { roughness, cardTop = 128, withCards = true, desi
     const [setKey, set] = [...e.cards.byLevel.entries()][0];
     const view = (v, i, name) => ({
       quad: [...v.geometry.attributes.position.array],
+      normalMean: v.material?.userData?.normalMean ?? null,
       maps: Object.fromEntries(['albedo', 'normal', 'rough', 'trans'].map((m) => [m, levels(v.textures[m], `cards.${i}.${name}.${m}`, cardTop)])),
     });
     cards = {
       setKey, foliageOnly: !!set.foliageOnly, preserveGuideLength: !!set.preserveGuideLength, gravityAligned: !!set.gravityAligned,
       floorMin: set.floorMin ?? 0,
       variants: set.variants.map((v, i) => ({
-        chordLen: v.chordLen, minY: v.minY, floorMin: v.floorMin ?? 0,
+        chordLen: v.chordLen, minY: v.minY, floorMin: v.floorMin ?? 0, down: v.down ? v.down.toArray() : null,
         front: view(v, i, 'front'), side: v.side ? view(v.side, i, 'side') : null,
       })),
     };

@@ -1,9 +1,9 @@
 {
- "format": "quiet-island-forest-design/1",
+ "format": "quiet-island-forest-design/2",
  "design": "raspberry",
  "species": "Skerry Raspberry",
  "tier": "full",
- "designKey": "a405ac1c",
+ "designKey": "10adf245",
  "plant": {
   "height": 1.8831115663051605,
   "boxRadius": 1.1132353094872087,
@@ -35,11 +35,11 @@
   "radius": 1.487440606734106,
   "height": 1.8831115663051605,
   "opacity": 0.44850766245064555,
-  "gain": 1.1586788166419841,
+  "gain": 1.1361302005794336,
   "calibration": {
-   "gain": 1.1586788166419841,
+   "gain": 1.1361302005794336,
    "rungPx": 37370,
-   "impostorPx": 32252,
+   "impostorPx": 32892,
    "size": 206,
    "distance": 21.28257598737045
   },
