@@ -12,8 +12,14 @@
      with the title where the live title sits, so a viewer never meets a black box and nothing jumps when it fades */
   #veil { position: fixed; inset: 0; background: #05080c url(./still.jpg) center / cover no-repeat; color: #f3efe6; font-family: Georgia, 'Times New Roman', serif; text-shadow: 0 1px 3px rgba(0, 10, 22, 0.75), 0 0 22px rgba(0, 12, 26, 0.6); transition: opacity 1.6s ease; pointer-events: none; }
   #veil b { position: absolute; left: 0; right: 0; bottom: 21%; text-align: center; font-style: italic; font-weight: normal; font-size: clamp(26px, 4.6vmin, 58px); letter-spacing: 0.04em; }
-  #line { position: absolute; left: 0; right: 0; bottom: 9%; text-align: center; font-size: clamp(11px, 1.7vmin, 15px); letter-spacing: 0.14em; opacity: 0.75; padding: 0 24px; }
+  /* what is loading, in words that change, breathing so it is plainly alive, over a thin bar that fills */
+  #line { position: absolute; left: 0; right: 0; bottom: 11.5%; text-align: center; font-size: clamp(15px, 2.4vmin, 21px); letter-spacing: 0.12em; padding: 0 24px; animation: breathe 1.6s ease-in-out infinite; }
+  #track { position: absolute; left: 50%; bottom: 8.5%; width: min(52%, 340px); height: 3px; transform: translateX(-50%); background: rgba(243, 239, 230, 0.38); box-shadow: 0 0 6px rgba(0, 10, 22, 0.6); overflow: hidden; }
+  #bar { width: 0; height: 100%; background: #f3efe6; transition: width 0.5s ease; }
+  @keyframes breathe { 0%, 100% { opacity: 0.78; } 50% { opacity: 1; } }
   #veil.still { background-image: linear-gradient(rgba(5, 8, 12, 0.55), rgba(5, 8, 12, 0.55)), url(./still.jpg); }
+  #veil.still #line { animation: none; }
+  #veil.still #track { display: none; }
   .words { position: fixed; left: 0; right: 0; text-align: center; color: #f3efe6; font-family: Georgia, 'Times New Roman', serif; text-shadow: 0 1px 14px rgba(0, 12, 24, 0.55); opacity: 0; transition: opacity 1.6s ease; pointer-events: none; user-select: none; }
   /* the words sit low, over the sea, where they read against any sky */
   .words { text-shadow: 0 1px 3px rgba(0, 10, 22, 0.75), 0 0 22px rgba(0, 12, 26, 0.6); }
@@ -44,7 +50,7 @@
 <div id="lead" class="words">hold the sea, and it reaches for you</div>
 <div id="again" class="words">asleep again</div>
 <button id="sound" type="button">sound on</button>
-<div id="veil"><b>a quiet island</b><span id="line"></span></div>
+<div id="veil"><b>a quiet island</b><span id="line">loading</span><span id="track"><span id="bar"></span></span></div>
 <script type="module" src="./src/app.js"></script>
 </body>
 </html>

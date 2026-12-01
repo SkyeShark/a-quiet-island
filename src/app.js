@@ -11,10 +11,17 @@ const canvas = document.getElementById('view'), veil = document.getElementById('
 // the loading line under the title; each change also closes a stage in the boot's timing (__sfp.info.stages, seconds)
 const stages = [];
 let stageName = 'the page', stageAt = performance.now();
+// how far along each stage is, for the bar under the line (the order they come in; a stage with a count moves within
+// its own share)
+const ORDER = ['the sky', 'the light', 'the sea', 'the island', 'the trees', 'the shaders', 'the first frames'];
+const bar = document.getElementById('bar');
 const say = (s) => {
   const name = s.replace(/\s+\d+ \/ \d+$/, '') || 'the first frames';
   if (name !== stageName) { const now = performance.now(); stages.push([stageName, +((now - stageAt) / 1000).toFixed(2)]); stageName = name; stageAt = now; }
-  if (line) line.textContent = s;
+  // always something to read while the still is up: "loading", then what is being fetched or built
+  if (line) line.textContent = s ? `loading  ·  ${s}` : 'loading';
+  const at = ORDER.indexOf(name), count = /(\d+) \/ (\d+)$/.exec(s);
+  if (bar && at >= 0 && s) bar.style.width = `${(100 * (at + (count ? +count[1] / +count[2] : 0.5))) / ORDER.length}%`;
 };
 
 async function boot() {
@@ -153,7 +160,7 @@ async function boot() {
   });
 
   if (compiling.length) { say('the shaders'); await Promise.all(compiling); }
-  say('');
+  say('the first frames');
   const warm = await world.warmUp();
   veil.style.opacity = '0';
   world.start();
@@ -182,7 +189,7 @@ boot().catch((e) => {
   console.error(e);
   // no WebGPU: say so plainly, over the poster
   veil.classList.add('still');
-  say(e && e.code === 'no-webgpu' ? 'this piece needs a browser with WebGPU (Chrome, Edge, or Safari 26)' : String(e && e.message || e));
+  if (line) line.textContent = e && e.code === 'no-webgpu' ? 'this piece needs a browser with WebGPU (Chrome, Edge, or Safari 26)' : String(e && e.message || e);
   veil.style.opacity = '1';
   window.__sfp = { ready: false, error: String(e && e.stack || e) };
 });
