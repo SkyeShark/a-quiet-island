@@ -21,8 +21,11 @@
 //                shallow bottom the bottom's colour through the water
 //   lights       the animal's lit flesh at night, mirrored by the facets and lighting the water near it
 //   foam         whitecaps where the fold measure, held over time, has dropped, broken up by a cellular lace texture;
-//                white water (churned at a shore, by the bodies, by the spray) in masses with dark water between them,
-//                drawn out seaward by the backwash along a shore; at night stirred water glows faintly (morild)
+//                white water (churned at a shore, by the bodies, by the spray) cut from a froth texture read at four
+//                sizes: masses with dark water between them, rims frayed into lace, lobes and grains with a relief the
+//                key light crosses, milky aerated water round them; along a shore it is carried up the rock and back
+//                by the swell; under the moon foam stands with the sky's moonlit clouds, and stirred water glows
+//                faintly (morild)
 //   distance     fades to exactly what the sky dome draws behind that pixel
 import { THREE } from '../world.js';
 import { WGSL_CELL, cellOffset } from './spectrum.js';
@@ -97,7 +100,7 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
   const {
     Fn, texture, uniform, varying, instanceIndex, positionGeometry, positionWorld, cameraPosition, cameraViewMatrix,
     float, int, vec2, vec3, vec4, floor, abs, max, min, exp, exp2, log, log2, sqrt, pow, sin, cos, dot, mix, select, clamp, smoothstep, step,
-    normalize, length, reflect, dFdx, dFdy, fwidth, pmremTexture, Loop,
+    normalize, length, reflect, dFdx, dFdy, pmremTexture, Loop,
   } = THREE;
   const fCell = (...a) => (cellFn ??= THREE.wgslFn(WGSL_CELL))(...a);
   const sat = (x) => clamp(x, 0, 1);
@@ -179,6 +182,10 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
   const refreshMirror = mirror ? renewMirror : () => {};
 
   const foamMap = texture(laceTexture());
+  // (the froth is seen at grazing angles, where a pixel is many times longer on the water than it is wide)
+  const froth = frothTexture();
+  froth.anisotropy = opts.anisotropy ?? 4;
+  const frothMap = texture(froth);
 
   // what the sky dome draws along a ray (its gradient and the sun's glow; no disc, stars or clouds); `near` false
   // leaves out the sun's disc and its near glow
@@ -194,17 +201,6 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
   };
 
   const erfc = (x) => exp(x.mul(x).negate()).mul(2).div(x.mul(2.319).add(sqrt(x.mul(x).mul(1.52).add(4))));   // x >= 0
-  // the white-water breakup field's quantiles (the value under which a share p of the water's field lies), piecewise
-  // linear through measured points
-  const QUANTILES = [[0, 0.08], [0.05, 0.225], [0.1, 0.293], [0.3, 0.419], [0.5, 0.486], [0.7, 0.56], [0.9, 0.711], [0.98, 0.841], [1, 0.95]];
-  const quantile = (p) => {
-    let q = float(QUANTILES[0][1]);
-    for (let i = 1; i < QUANTILES.length; i++) {
-      const [p0, q0] = QUANTILES[i - 1], [p1, q1] = QUANTILES[i];
-      q = select(p.greaterThan(p0), mix(float(q0), float(q1), sat(p.sub(p0).div(p1 - p0))), q);
-    }
-    return q;
-  };
   const lambda = (cosT, sigma2) => {
     const v = cosT.div(sqrt(max(cosT.mul(cosT).oneMinus(), 1e-6).mul(sigma2).mul(2)));
     return max(exp(v.mul(v).negate()).sub(v.mul(1.7724539).mul(erfc(v))).div(v.mul(3.5449077)), 0);
@@ -256,24 +252,82 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
     // facets, because churned water is rough and boils in lumps a metre or two across.
     const under = bed ? bed.sample(P.xz).toVar() : null;
     const water = bed ? max(P.y.sub(under.x), 0).toVar() : null;
-    const churned = float(0).toVar(), shore = float(0).toVar();
+    const churned = float(0).toVar();
+    // where this point of the surface is in the water's own coordinates, for what floats on it: `rest` already rides
+    // the waves' sway; along a shore the water also runs up the rock and back (below)
+    const afloat = vec2(rest).toVar();
     if (bed) {
       // spilled from the shore: a few metres out from the water's edge on any slope, more after each surge and while
       // the shore pours water; a band over shallow water (wide over gentle slabs); and where the shore is pouring
-      // water (just out of the sea) the water churns white several metres out
+      // water (just out of the sea) the water churns white several metres out, in landings with dark water between
+      // them rather than in one band
       const spilled = bed.spill(P.xz, 3.2).x.mul(0.6).add(bed.spill(P.xz, 5.0).x.mul(0.4));
       const band = float(0.8).add(under.z.mul(1.8));
       const edge = float(1).sub(smoothstep(0, band, water)).toVar();
-      const churn = sat(bed.spill(P.xz, 5.5).y.mul(9).sub(0.05));
+      const churn = sat(bed.spill(P.xz, 5.5).y.mul(9).sub(0.05)).mul(0.62);
       // the edge whitens with each surge (the wash) and lets go between them; some stretches of shore take the swell
       // harder than others (a slow field along the coast)
       const exposed = foamMap.sample(rest.div(61).add(0.21)).r.mul(1.1).add(0.25);
       const strength = max(max(sat(spilled.mul(3.2).sub(0.25)).mul(0.8), churn), edge.mul(edge).mul(under.z.mul(0.6).add(0.38)));
       churned.assign(sat(strength.mul(exposed).mul(U.shoreFoam)));
-      shore.assign(churned);
       if (opts.debug === 'shore') return vec4(spilled, churn, under.z, 1);
+      // Over a sloping bed a point of the surface stands further up the shore while the sea's level there is high and
+      // further down while it is low, by the level over the slope: so foam is carried in by each surge and drawn back
+      // by its backwash, instead of a pattern sliding one way. (Within a few metres of water; the slope is the depth
+      // layer's, a metre either side.)
+      const e = 1.2;
+      const fall = vec2(
+        bed.heightNode(P.xz.add(vec2(e, 0))).sub(bed.heightNode(P.xz.sub(vec2(e, 0)))),
+        bed.heightNode(P.xz.add(vec2(0, e))).sub(bed.heightNode(P.xz.sub(vec2(0, e)))),
+      ).div(2 * e).toVar();
+      const steep = length(fall).toVar();
+      const run = clamp(P.y.div(max(steep, 0.15)), -6, 6).mul(sat(float(1).sub(water.div(3))));
+      afloat.subAssign(fall.div(max(steep, 1e-4)).mul(run));
     }
     if (local) churned.assign(max(churned, sat(localAt(rest).w.mul(U.localFoam))));
+    // ---- white water: the churned coverage cut from the froth texture, read at four sizes in the water's own
+    // coordinates. Its masses are two sizes of the cloudy field, drifting slowly against each other so that they
+    // merge and part; the water is white where that stands above the line which leaves the coverage's share of it
+    // (the field is evenly spread, so the line is exact; the thickest churn still keeps a third of the water dark).
+    const at2 = afloat.div(11.3).add(vec2(T.mul(-5 / 1024), T.mul(3 / 1024))).add(0.31).toVar();
+    const f1 = frothMap.sample(afloat.div(27).add(vec2(T.mul(1 / 1024), T.mul(-2 / 1024)))).toVar();
+    const f2 = frothMap.sample(at2).toVar();
+    const f3 = frothMap.sample(afloat.div(3.7).add(0.67)).toVar();
+    const f4 = frothMap.sample(afloat.div(1.3).add(0.13)).toVar();
+    // (the value under which a share p of the sum of two even fields, weighted 0.55 and 0.45, lies)
+    const lineAt = (p) => select(p.lessThan(0.409), sqrt(max(p, 0).mul(0.495)),
+      select(p.lessThan(0.591), p.sub(0.409).mul(0.55).add(0.45), float(1).sub(sqrt(max(p.oneMinus(), 0).mul(0.495)))));
+    const share = churned.mul(0.68).toVar();
+    const inside = f1.a.mul(0.55).add(f2.a.mul(0.45)).sub(lineAt(share.oneMinus())).toVar();      // above 0 inside a mass
+    // (the grain is read at three sizes, a quarter of a metre down to a few centimetres, so that some of it is always
+    // a few pixels across: at a grazing view a pixel is long on the water and only the coarsest grain survives it)
+    const lobes = f2.g.mul(0.5).add(f3.g.mul(0.5)).toVar(), rafts = f3.b.mul(0.6).add(f4.b.mul(0.4)).toVar(), bubbles = f2.r.mul(0.45).add(f3.r.mul(0.33)).add(f4.r.mul(0.22)).toVar();
+    // how deep into a mass a point is (0 at its rim); a mass's rim frays into lace for a little way out (the rafts
+    // of bubbles it hangs together in), holes open in it where it is thin, and it closes where it is deep
+    const deep = sat(inside.div(0.2)).toVar();
+    const stuff = deep.mul(0.8).add(rafts.sub(0.6).mul(deep.mul(0.5).oneMinus())).add(lobes.sub(0.31).mul(0.45)).mul(smoothstep(-0.07, 0, inside));
+    const masses = smoothstep(0.04, 0.2, stuff).toVar();
+    // Between the masses the foam that is left lies in a web: soft walls of bubbles round dark holes half a metre to
+    // a metre and a half across (the lace at the two larger sizes): a close web beside a mass and where the churn is
+    // strong (the holes stay the larger share: closed further it reads as scales), opening to scattered dots away
+    // from it. Thin churn is all web; it is what a patch of white water fades through.
+    const beside = smoothstep(-0.35, 0, inside);
+    const mesh = float(0.94).sub(beside.mul(0.16)).sub(churned.mul(0.1));
+    const net = smoothstep(mesh, mesh.add(0.12), f2.b.mul(0.6).add(f1.b.mul(0.4))).mul(sat(churned.mul(5))).mul(bubbles.mul(0.7).add(0.55)).min(1);
+    // (where a pixel spans several masses the white is drawn at its share instead, so the farthest white water keeps
+    // its brightness)
+    const footprint = max(length(dFdx(rest)), length(dFdy(rest)));
+    const resolved = sat(float(2).sub(footprint.div(3))).toVar();
+    const white = mix(share, max(masses, net), resolved).mul(sat(churned.mul(6))).toVar();
+    // how much foam lies under a white pixel (the net's thin lines .. a deep lobe), and the water full of fine bubbles
+    // round the masses and in their gaps, which is milky rather than white
+    const thick = mix(float(0.6), mix(float(0.2), sat(deep.mul(0.7).add(lobes.mul(0.6)).sub(0.1)), masses), resolved).toVar();
+    const aerated = smoothstep(-0.3, 0, inside).mul(churned).mul(white.oneMinus()).mul(resolved).toVar();
+    // the foam's own relief: its lobes stand four tenths of a metre proud, and it is deeper inside a mass than at its rim;
+    // the slope of that (the lobes' field a quarter of a metre on, along each axis) is what the key light crosses
+    const lift = (f) => f.g.mul(0.42).add(f.a.mul(0.25));
+    const heap = lift(f2).toVar();
+    const leanF = vec2(lift(frothMap.sample(at2.add(vec2(0.25 / 11.3, 0)))).sub(heap), lift(frothMap.sample(at2.add(vec2(0, 0.25 / 11.3)))).sub(heap)).div(0.25).toVar();
     // the boil: the slope of a drifting cellular field (cells about 1.5 m), as deep as the churn
     const boilAt = (o) => foamMap.sample(rest.add(o).div(14.3).add(vec2(T.mul(31 / 1024), T.mul(-19 / 1024)))).r;
     const boil = vec2(boilAt(vec2(0.25, 0)).sub(boilAt(vec2(-0.25, 0))), boilAt(vec2(0, 0.25)).sub(boilAt(vec2(0, -0.25))))
@@ -368,6 +422,8 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
       const bottom = mix(vec3(U.rockColor), vec3(U.skinColor), under.y);
       body = mix(body, bottom.mul(down).div(Math.PI), Tw);
     }
+    // water full of fine bubbles sends the light back: milky grey-green round white water and in its gaps
+    body = mix(body, vec3(U.aeratedColor).mul(down).div(Math.PI), aerated.mul(0.4));
 
     // ---- the animal's lights at night (index.js: lit stretches of its arms and the rings round its eyes): mirrored
     // by the facets, the mirror's lobe widened by the light's own size, and the water near them lit from above
@@ -399,46 +455,31 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
     const lace = foamMap.sample(along.mul(vec2(1 / 3.1, 1 / 0.83)).add(0.37)).r.mul(0.6).add(foamMap.sample(rest.mul(1 / 0.47).add(0.11)).r.mul(0.4)).toVar();
     const cover = smoothstep(U.foamStart, U.foamFull, held.negate().add(patchy.sub(0.45).mul(0.2)));
     const caps = sat(cover.mul(1.15).sub(lace.oneMinus().mul(1.25)).mul(1.8)).toVar();
-    // White water (the churned coverage): masses of white with dark water between them. A breakup field drifts and
-    // turns over (big masses that merge and part, the cellular texture's blobs and its lace by turns, lumps a metre
-    // across, threads); the water is white where the field stands above 1 - coverage. Along the shore the field is
-    // drawn out into streaks down the rock's slope that the backwash pulls seaward. Where a pixel spans many masses the
-    // white is drawn at its coverage instead, so far white water keeps its brightness.
-    const m1 = foamMap.sample(rest.div(24.7).add(vec2(T.mul(13 / 1024), T.mul(-9 / 1024)))).r;
-    const m2 = foamMap.sample(rest.div(8.3).add(vec2(T.mul(-21 / 1024), T.mul(15 / 1024))).add(0.31)).r;
-    const m3 = foamMap.sample(rest.div(2.9).add(vec2(T.mul(37 / 1024), T.mul(29 / 1024))).add(0.67)).r;
-    // (the big cells decide where the masses and the gaps are; the finer layers only fray them. Along a shore the
-    // lace's walls lead, so foam there hangs together in threads and streaks rather than lying in separate blobs)
-    const turn = mix(smoothstep(0.25, 0.75, foamMap.sample(rest.div(97).add(vec2(T.mul(3 / 1024), 0)).add(0.5)).r), 1, sat(shore.mul(4)).mul(0.75));
-    const breakup = mix(m1.oneMinus(), m1, turn).mul(0.75).add(m2.mul(0.17)).add(m3.mul(0.08)).toVar();
-    if (bed) {
-      const e = 1.2;
-      const gx = bed.heightNode(P.xz.add(vec2(e, 0))).sub(bed.heightNode(P.xz.sub(vec2(e, 0))));
-      const gz = bed.heightNode(P.xz.add(vec2(0, e))).sub(bed.heightNode(P.xz.sub(vec2(0, e))));
-      const gl = length(vec2(gx, gz));
-      const seaward = vec2(gx, gz).negate().div(max(gl, 1e-4)).toVar();
-      const across = vec2(seaward.y.negate(), seaward.x);
-      const su = vec2(dot(rest, across).div(3.4), dot(rest, seaward).sub(T.mul(0.45)).div(9.5));
-      const streaks = foamMap.sample(su.div(3)).r.mul(0.65).add(foamMap.sample(su.mul(vec2(1 / 1.3, 1 / 2.2)).add(0.43)).r.mul(0.35));
-      breakup.assign(mix(breakup, streaks, sat(shore.mul(3)).mul(smoothstep(0.02, 0.2, gl)).mul(0.55)));
-    }
-    const footprint = max(length(dFdx(rest)), length(dFdy(rest)));
-    const resolved = sat(float(1.6).sub(footprint.div(0.9)));
-    // The line is the field's own quantile (QUANTILES, measured over the lace texture as it is sampled here), so a
-    // coverage f leaves about 0.82 f of the water white: even the thickest churn keeps gaps, never a solid blanket.
-    // (the rim of each mass thins into the water, more where the foam is thin, so its edge is frayed froth)
-    const share = churned.mul(0.82).toVar();
-    const soft = fwidth(breakup).add(0.025).add(float(1).sub(churned).mul(0.04));
-    const line = quantile(float(1).sub(share));
-    const white = mix(share, smoothstep(line.sub(soft), line.add(soft.mul(1.6)), breakup), resolved).mul(sat(churned.mul(6))).toVar();
-    const thick = max(caps, white).toVar();
-    const foam = thick.mul(thick.mul(0.55).add(0.45)).mul(U.foamAmount).toVar();
-    // fresh white water is brighter than old foam, with a fine froth in it; both lit by the key light and the sky, and
-    // at night by the animal
-    const fresh = white.div(max(thick, 1e-3));
-    const albedo = mix(vec3(U.foamColor).mul(lace.mul(0.5).add(0.5)), vec3(U.whiteColor).mul(m3.mul(0.22).add(0.8)), fresh);
-    const foamLit = albedo.mul(E.mul(nl.mul(0.75).add(0.25)).add(skyAverage.mul(Math.PI)).add(vec3(U.glowColor).mul(glowNear.mul(U.glowScatter).mul(12)))).div(Math.PI);
-    const lit = mix(sea, foamLit, foam).toVar();
+    // White water (cut from the froth above): thin foam is translucent lace over the dark water; thick foam is lobes
+    // and grains with a relief of their own (leanF), so the key light falls full on the faces turned to it and leaves
+    // the others and the hollows between the lobes to the sky: white water has light and shade in it.
+    const nlF = clamp(dot(normalize(vec3(N.x.sub(leanF.x), N.y, N.z.sub(leanF.y))), L), 0, 1);
+    // (the hollows between lobes get less of the sky, at the lobes' own size and at the size of the larger lobes that
+    // still show from further off; those larger lobes' tops also take more of the key light, below)
+    const hollow = smoothstep(0.08, 0.5, heap).mul(0.35).add(smoothstep(0.05, 0.5, f1.g).mul(0.33)).add(0.32);
+    // both kinds of foam are lit by the key light and the sky, and at night by the moon as the sky shows it on its own
+    // clouds (moonWhite) and by the animal
+    const key = E.mul(mix(float(1), U.moonWhite, U.night)).toVar();
+    const fill = skyAverage.mul(Math.PI).toVar();
+    const animal = vec3(U.glowColor).mul(glowNear.mul(U.glowScatter).mul(12)).toVar();
+    const capsLit = vec3(U.foamColor).mul(lace.mul(0.5).add(0.5)).mul(key.mul(nl.mul(0.75).add(0.25)).add(fill).add(animal)).div(Math.PI);
+    // (a mass of foam is grains: the pits between its coarsest grains are dark and wet, and the grains' tops glint)
+    const grainy = smoothstep(0.03, 0.18, f2.r).mul(0.42).add(0.58).mul(bubbles.mul(0.7).add(0.6));
+    const tops = smoothstep(0.6, 0.85, f2.r).mul(0.7);
+    const churnLit = vec3(U.whiteColor).mul(grainy)
+      .mul(key.mul(nlF.mul(0.92).add(0.08).add(tops)).mul(f1.g.mul(0.5).add(0.72)).add(fill.mul(hollow)).add(animal)).div(Math.PI);
+    // fresh white water is brighter than a whitecap's old foam; what shows of either is its cover, and thin foam
+    // lets the water through
+    const capsCover = caps.mul(caps.mul(0.55).add(0.45));
+    const churnCover = white.mul(thick.mul(0.45).add(0.55));
+    const foam = max(capsCover, churnCover).mul(U.foamAmount).toVar();
+    const fresh = churnCover.div(max(max(capsCover, churnCover), 1e-3));
+    const lit = mix(sea, mix(capsLit, churnLit, fresh), foam).toVar();
     // morild: at night the stirred water glows, most where it breaks white and where the shore's surges wash, in
     // flickering grains (the lace's finest cells, drawn anew as the glints are)
     const stirred = max(white, churned.mul(0.6)).add(caps.mul(0.3));
@@ -496,11 +537,12 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
   // the sky's light on a level surface (irradiance), for whatever else the sea draws
   const skyIrradiance = (mirror ? pmremTexture(mirror.texture, vec3(0, 1, 0), float(1)) : skyBehind(vec3(0, 1, 0))).mul(Math.PI);
   return {
-    group, centre, rings, triangles, cellSize, lightDir, lightColor, refreshMirror, skyIrradiance,
+    group, centre, rings, triangles, cellSize, lightDir, lightColor, refreshMirror, skyIrradiance, froth,
     dispose() {
       group.removeFromParent();
       for (const mesh of [centre, rings]) { mesh.geometry.dispose(); mesh.material.dispose(); }
       foamMap.value.dispose();
+      froth.dispose();
       mirror?.dispose();
       prefilter.dispose();
     },
@@ -541,6 +583,85 @@ function gridGeometry(H, hole) {
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(index), 1));
   return g;
+}
+
+// The sea's froth: a tiling texture that white water is cut from, four fields in one read.
+//   r  grain   small bright blobs with dark crevices between them (bubbles; the grains of a mass of foam), at two sizes
+//   g  lumps   the same at the size of a mass's lobes
+//   b  lace    how far a place is from the middle of the nearest of many round cells, their walls bent: a line drawn
+//              high through it leaves dots where three cells meet, lower a web of soft walls round dark holes, lower
+//              still a sheet with round holes in it (the rafts of bubbles that thin foam hangs together in, and how
+//              it opens as it thins)
+//   a  mass    a smooth cloudy field in which every value from 0 to 1 takes the same share of the tile, so a line
+//              drawn through it at 1 - f leaves exactly the share f above it
+// Read at several sizes at once it gives white water a structure at every scale from a mass metres across down to a
+// few centimetres; its mips hand it over to plain coverage with distance.
+export function frothTexture(size = 512) {
+  let seed = 7654321;
+  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const n = size * size;
+  // the distances to the nearest and second nearest of one random point per cell (in cells), `cells` across the tile;
+  // `bend` (two fields, in cells) moves each place a little before it is looked up, which curves the cells' walls
+  const cellular = (cells, bend = null) => {
+    const pts = new Float32Array(cells * cells * 2);
+    for (let i = 0; i < pts.length; i++) pts[i] = rnd();
+    const f1 = new Float32Array(n), f2 = new Float32Array(n);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const at0 = y * size + x;
+      const px = x / size * cells + (bend ? bend[0][at0] : 0) + cells, py = y / size * cells + (bend ? bend[1][at0] : 0) + cells;
+      const cx = Math.floor(px), cy = Math.floor(py);
+      let a = 81, b = 81;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const at = (((cy + j + cells) % cells) * cells + (cx + i + cells) % cells) * 2;
+        const dx = cx + i + pts[at] - px, dy = cy + j + pts[at + 1] - py, d = dx * dx + dy * dy;
+        if (d < a) { b = a; a = d; } else if (d < b) b = d;
+      }
+      f1[y * size + x] = Math.sqrt(a); f2[y * size + x] = Math.sqrt(b);
+    }
+    return { f1, f2 };
+  };
+  // smooth tiling noise (a random gradient at every cell's corner), about -0.7 to 0.7
+  const cloud = (cells) => {
+    const g = new Float32Array(cells * cells * 2);
+    for (let i = 0; i < cells * cells; i++) { const a = rnd() * 6.2831853; g[i * 2] = Math.cos(a); g[i * 2 + 1] = Math.sin(a); }
+    const lean = (i, j, x, y) => { const k = ((j % cells) * cells + (i % cells)) * 2; return g[k] * x + g[k + 1] * y; };
+    const out = new Float32Array(n);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const px = x / size * cells, py = y / size * cells, i = Math.floor(px), j = Math.floor(py);
+      const u = px - i, w = py - j, su = u * u * u * (u * (u * 6 - 15) + 10), sw = w * w * w * (w * (w * 6 - 15) + 10);
+      out[y * size + x] = (lean(i, j, u, w) * (1 - su) + lean(i + 1, j, u - 1, w) * su) * (1 - sw)
+        + (lean(i, j + 1, u, w - 1) * (1 - su) + lean(i + 1, j + 1, u - 1, w - 1) * su) * sw;
+    }
+    return out;
+  };
+  const blob = (f) => Math.max(0, 1 - f * 1.5) ** 1.25;
+  const c1 = cloud(4), c2 = cloud(9), c3 = cloud(21);
+  const sway = [cloud(7), cloud(7)].map((c) => c.map((v) => v * 0.8));
+  const fine = cellular(44), finer = cellular(97), lobe = cellular(11), lobes = cellular(25), raft = cellular(19, sway);
+  // the mass field, then every value moved to its rank (so it is evenly spread)
+  const mass = new Float32Array(n), counts = new Uint32Array(4096);
+  let low = Infinity, high = -Infinity;
+  for (let i = 0; i < n; i++) { const m = mass[i] = c1[i] + 0.55 * c2[i] + 0.3 * c3[i]; if (m < low) low = m; if (m > high) high = m; }
+  for (let i = 0; i < n; i++) counts[Math.min(4095, Math.floor((mass[i] = (mass[i] - low) / (high - low)) * 4096))]++;
+  const rank = new Float32Array(4097);
+  for (let i = 0; i < 4096; i++) rank[i + 1] = rank[i] + counts[i] / n;
+  const data = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const m = Math.min(4095.999, mass[i] * 4096), k = Math.floor(m);
+    data[i * 4] = Math.round(255 * (0.6 * blob(fine.f1[i]) + 0.4 * blob(finer.f1[i])));
+    data[i * 4 + 1] = Math.round(255 * (0.6 * blob(lobe.f1[i]) + 0.4 * blob(lobes.f1[i])));
+    data[i * 4 + 2] = Math.round(255 * Math.min(1, raft.f1[i] / 0.72));
+    data[i * 4 + 3] = Math.round(255 * (rank[k] + (rank[k + 1] - rank[k]) * (m - k)));
+  }
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.name = 'ocean_froth';
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.colorSpace = THREE.NoColorSpace;
+  t.needsUpdate = true;
+  return t;
 }
 
 // A tiling cellular texture for foam: bright along the walls between cells, dark in their middles, at two sizes.

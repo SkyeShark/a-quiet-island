@@ -9,8 +9,22 @@
 //   local.origin, .span    uniforms: the window's lowest corner (x, z) and its width, metres
 //   local.setBodies(list)  the bodies crossing the surface now, at most MAX_BODIES: [{ x, z, radius, along: [x, z],
 //                          stretch, velocity: [x, y, z], swell, collar, foam }] (see bodyParams below)
-//   local.touch(x, z, height, radius, foam)   push the water at a point: a Gaussian hollow (height < 0) or heap, and
-//                          churn foam there (foam: cover added at the middle; 0.12 x |height| when absent)
+//   local.stir(spec)       the water disturbed once along a stretch (a point when b is absent), at most MAX_STIRS alive:
+//                            { a: [x, z], b: [x, z],
+//                              push: { height, radius, rim, foam },   a hollow (height < 0) or a heap pushed into the
+//                                                                     water once; rim 1 raises a rim round it that
+//                                                                     holds the water it displaces (its waves are
+//                                                                     then rings a few radii long, not one low swell)
+//                              crest, life, speed, sharpen,           for `life` seconds the crests that run out from
+//                                                                     it (at up to `speed` m/s) carry white where
+//                                                                     they are sharp; `sharpen` (1 when absent)
+//                                                                     reads its waves as that many times higher,
+//                                                                     so a gentle push still shows its rings
+//                              close: { radius, seconds, strength } } the sea closing over a body that has gone under
+//                                                                     there: a front of white water that starts
+//                                                                     `radius` from the stretch, converges on it in
+//                                                                     `seconds` and collapses over it
+//                          false when the place is outside the window
 //   local.update(dt)
 //   local.at(xz)           TSL, any stage: (dx, height, dz, foam) at a world point, faded out toward the window's rim
 //   local.deposit(xz, a)   TSL, compute: foam cover `a` landed at a world point this frame (the spray's landings), summed
@@ -27,6 +41,10 @@
 //     collar of piled water and foam (drawn straight into the result, not into the water's motion);
 //   - the bed (the depth layer) rising under the water lifts the water above it, the more the nearer it is, unevenly
 //     (heaved water is a jumble of humps, not one glassy dome);
+//   - a stir pushes the water once (a touch's hollow, the hollow a body leaves as it goes under); the waves that makes
+//     are the layer's own, and inside the stir's reach their crests are white while they are sharp, so a ring is seen
+//     going out; where the sea closes over a body a front of white water converges and collapses (drawn into the
+//     result, and left behind as foam);
 //   - water that has steepened past breaking turns white, as does water the spray falls into;
 //   - over dry bed the water is held still, over shallow bed the waves are absorbed;
 //   - near the window's rim the waves are absorbed, so nothing wraps round.
@@ -34,7 +52,7 @@ import { THREE } from '../world.js';
 import { butterflies } from './cascades.js';
 
 export const MAX_BODIES = 16;
-const MAX_TOUCHES = 6;
+export const MAX_STIRS = 12;
 const G = 9.81;
 const FXP = 1e5;                  // the deposit's fixed point: foam cover per unit
 
@@ -54,9 +72,12 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
   const bodyCount = uniform(0, 'int');
   const bodyData = Array.from({ length: MAX_BODIES * 3 }, () => new THREE.Vector4());
   const bodies = uniformArray(bodyData, 'vec4');
-  const touchCount = uniform(0, 'int');
-  const touchData = Array.from({ length: MAX_TOUCHES * 2 }, () => new THREE.Vector4());   // (x, z, height, radius), (foam, ...)
-  const touches = uniformArray(touchData, 'vec4');
+  // the stirs alive now, five vectors each: (ax, az, bx, bz), (the push's height on its one step and 0 after, its
+  // radius, rim, the foam at the push on that step), (reach, crest gain, the collapse's strength, the front's
+  // height), (the closing's radius, the front's distance now, the front's strength, a seed), (sharpen, 0, 0, 0)
+  const stirCount = uniform(0, 'int');
+  const stirData = Array.from({ length: MAX_STIRS * 5 }, () => new THREE.Vector4());
+  const stirs = uniformArray(stirData, 'vec4');
   // the look: how strongly each source acts (tune with .value)
   const K = {
     move: uniform(0.35),          // the moving footprint's push, a share of the water it moves
@@ -67,10 +88,17 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
     choppy: uniform(0.3),         // the sway a share of the open sea's (a heave metres high, swayed in full, folds into spikes)
     breakSlope: uniform(0.32),    // the slope past which the water's face breaks white
     breakFoam: uniform(3.0),      // how fast it whitens there (cover per second)
+    // a stir's crests are white where they are sharper than this (minus the Laplacian of the height, 1 / m: a crest
+    // of height a and length L has a (2 pi / L)^2), fully over the range above it; a coarser window resolves a crest
+    // less sharply, so both follow the cell
+    crestSharp: uniform(0.02 * 1.5 / cell), crestRange: uniform(0.06 * 1.5 / cell),
+    crestTrail: uniform(0.15),    // the foam a white crest leaves behind it (cover per second)
     rim: uniform(2.6),            // metres: the width of the zone round a body where it acts on the water
     foamLife: uniform(5.0),       // seconds for foam to fall to 1 / e
     shoreAbsorb: uniform(2.5),    // per second, over bed at the surface
-    viscosity: uniform(0.04),     // per second on the longest waves; grows with the square of the wave number
+    // per second on the longest waves, growing with the fourth power of the wave number: the shortest waves the
+    // window can hold die in half a second, the waves of a ring (ten cells long) run on for many seconds
+    viscosity: uniform(0.04),
   };
 
   // ---- buffers ------------------------------------------------------------------------------------------------------
@@ -126,10 +154,14 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
     // side), as a tap's ring does near its middle and a bow wave does
     fo.addAssign(sat(eta.sub(1.3).mul(0.8)).mul(dt).mul(2.5));
     const uvc = vec2(float(ix).add(0.5), float(iz).add(0.5)).div(N).toVar(), du = 1 / N;
-    const sx = lastOut.sample(uvc.add(vec2(du, 0))).level(0).y.sub(lastOut.sample(uvc.sub(vec2(du, 0))).level(0).y);
-    const sz = lastOut.sample(uvc.add(vec2(0, du))).level(0).y.sub(lastOut.sample(uvc.sub(vec2(0, du))).level(0).y);
+    const hE = lastOut.sample(uvc.add(vec2(du, 0))).level(0).y.toVar(), hW = lastOut.sample(uvc.sub(vec2(du, 0))).level(0).y.toVar();
+    const hN = lastOut.sample(uvc.add(vec2(0, du))).level(0).y.toVar(), hS = lastOut.sample(uvc.sub(vec2(0, du))).level(0).y.toVar();
+    const hC = lastOut.sample(uvc).level(0).y.toVar();
+    const sx = hE.sub(hW), sz = hN.sub(hS);
     const steep = sqrt(sx.mul(sx).add(sz.mul(sz))).div(2 * cell);
     fo.addAssign(sat(steep.sub(K.breakSlope).mul(5)).mul(dt).mul(K.breakFoam));
+    // how sharp the surface is here (a crest is sharp and above the rest level)
+    const sharp = hC.mul(4).sub(hE).sub(hW).sub(hN).sub(hS).div(cell * cell);
     // the spray that came down here
     fo.addAssign(float(depositTake.element(id)).div(FXP));
     depositTake.element(id).assign(int(0));
@@ -183,14 +215,40 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
       fo.addAssign(ring.mul(sat(speed.mul(0.35))).mul(dt).mul(1.6).mul(outside));
     });
 
-    // touches: a hollow or a heap, once, and the churn it makes
-    Loop({ start: int(0), end: touchCount, type: 'int', condition: '<' }, ({ i }) => {
-      const T = touches.element(i.mul(2)), F = touches.element(i.mul(2).add(1));
-      const r2 = dot(p.sub(T.xy), p.sub(T.xy)).div(T.w.mul(T.w));
+    // stirs: the push (once), the white on the crests that run out from it, the sea closing over a body
+    const reach = float(0).toVar(), keen = float(1).toVar();
+    Loop({ start: int(0), end: stirCount, type: 'int', condition: '<' }, ({ i }) => {
+      const A = stirs.element(i.mul(5)), B = stirs.element(i.mul(5).add(1)), C = stirs.element(i.mul(5).add(2)), D = stirs.element(i.mul(5).add(3));
+      const E = stirs.element(i.mul(5).add(4));
+      // the distance from the stretch a..b
+      const pa = p.sub(A.xy).toVar(), ba = A.zw.sub(A.xy).toVar();
+      const d = length(pa.sub(ba.mul(sat(dot(pa, ba).div(max(dot(ba, ba), 1e-4)))))).toVar();
+      const r2 = d.mul(d).div(max(B.y.mul(B.y), 1e-4));
       const g = exp(r2.negate());
-      eta.addAssign(T.z.mul(g));
-      fo.addAssign(g.mul(F.x));
+      eta.addAssign(B.x.mul(float(1).sub(B.z.mul(r2))).mul(g));
+      fo.addAssign(g.mul(B.w));
+      // (its crests carry white out to its reach, but not over the push itself: the heap a hollow rebounds into is
+      // dark water under its jet, not a white cone)
+      reach.assign(max(reach, C.y.mul(sat(C.x.sub(d).div(4))).mul(smoothstep(B.y.mul(0.45), B.y.mul(1.2), d))));
+      // (a gentle push's waves are read as higher by its own factor, inside its reach)
+      keen.assign(max(keen, E.x.mul(sat(C.x.sub(d).div(4)))));
+      // the closing: a ragged front of white water at D.y from the stretch, moving in; then the collapse over it
+      const width = D.x.mul(0.12).add(0.9);
+      const off = d.sub(D.y).div(width);
+      const lumps = sin(p.x.mul(0.71).add(D.w)).mul(sin(p.y.mul(0.83).add(D.w.mul(1.7)))).mul(0.25)
+        .add(sin(p.x.sub(p.y).mul(1.9).add(D.w.mul(2.3))).mul(0.15)).add(0.8);
+      const front = exp(off.mul(off).negate()).mul(D.z).mul(lumps);
+      const fall = d.div(max(D.x.mul(0.55), 0.5));
+      // (short of full cover, so the surface breaks it into masses with water between them and never draws a disc)
+      const over = exp(fall.mul(fall).negate()).mul(C.z).mul(lumps.mul(0.85));
+      collarF.addAssign(front.add(over));
+      collarH.addAssign(exp(off.mul(off).negate()).mul(C.w));
+      fo.addAssign(front.mul(2.2).add(over.mul(2.6)).mul(dt));
     });
+    // (a crest: sharp, and standing a hand's breadth and more above the rest level, so ripples stay dark)
+    const crest = sat(sharp.mul(keen).sub(K.crestSharp).div(K.crestRange)).mul(sat(hC.mul(keen).sub(0.08).mul(4))).mul(reach).mul(0.8);
+    collarF.addAssign(crest);
+    fo.addAssign(crest.mul(K.crestTrail).mul(dt));
 
     eta.mulAssign(keep); phi.mulAssign(keep);
     wave.element(id).assign(vec2(eta, phi));
@@ -231,7 +289,8 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
       const kk = max(k, 1e-6);
       const w = sqrt(kk.mul(G)).toVar();
       const c = cos(w.mul(dtU)).toVar(), s = sin(w.mul(dtU)).toVar();
-      const keep = exp(dtU.negate().mul(K.viscosity).mul(float(1).add(k.div(kMax).mul(k.div(kMax)).mul(60))))
+      const kn2 = k.div(kMax).mul(k.div(kMax));
+      const keep = exp(dtU.negate().mul(K.viscosity).mul(float(1).add(kn2.mul(kn2).mul(60))))
         .mul(select(k.greaterThan(1e-6), float(1 / (N * N)), float(0))).toVar();
       const eh = v.xy.mul(c).add(v.zw.mul(kk.div(w).mul(s))).mul(keep).toVar();      // height
       const ph = v.zw.mul(c).sub(v.xy.mul(w.div(kk).mul(s))).mul(keep).toVar();      // potential (g / w = w / k)
@@ -271,8 +330,28 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
   ];
 
   // ---- the processor's side ----------------------------------------------------------------------------------------
-  const pending = [];
+  const alive = [];
   let ran = false;
+  const smooth = (x) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u); };
+  // a stir's four vectors for this step: its push goes in once; its reach grows; a closing's front moves in from its
+  // radius, fastest at the end, and is gone as the collapse over the stretch comes up and dies away
+  const writeStir = (s, i) => {
+    const p = s.push, once = s.pushed ? 0 : 1, c = s.close;
+    stirData[i * 5].set(s.a[0], s.a[1], s.b[0], s.b[1]);
+    stirData[i * 5 + 1].set(once * (p?.height ?? 0), p?.radius ?? 1, p?.rim ?? 0, once * (p?.foam ?? 0));
+    stirData[i * 5 + 4].set(s.sharpen, 0, 0, 0);
+    const fade = 1 - smooth((s.age - 0.6 * s.life) / (0.4 * s.life));
+    let frontAt = 0, front = 0, over = 0, radius = 1;
+    if (c) {
+      const phase = s.age / c.seconds;
+      radius = c.radius;
+      frontAt = c.radius * (1 - Math.min(1, phase) ** 1.6);
+      front = c.strength * smooth(phase / 0.15) * (1 - smooth((phase - 0.85) / 0.3));
+      over = c.strength * smooth((phase - 0.8) / 0.3) * (1 - smooth((phase - 1.2) / 1.4));
+    }
+    stirData[i * 5 + 2].set(s.reach + s.speed * s.age, s.crest * fade, over, 0.07 * Math.sqrt(radius) * front);
+    stirData[i * 5 + 3].set(radius, frontAt, front, s.seed);
+  };
   const api = {
     N, cell, span, texture: out, origin, spanU, K, bodyCount,
     // world (x, z) -> is it inside the window, and how far from its rim (metres)
@@ -287,19 +366,26 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
       }
       bodyCount.value = n;
     },
-    touch(x, z, height = -0.6, radius = 5, foam = Math.min(Math.abs(height), 1) * 0.12) {
-      if (api.inside(x, z) < radius * 2) return false;
-      pending.push([x, z, height, radius, foam]);
+    stir({ a, b = a, push = null, crest = 0, life = 9, speed = 5.2, sharpen = 1, close = null }) {
+      const size = Math.max(push?.radius ?? 0, close?.radius ?? 0);
+      if (Math.min(api.inside(a[0], a[1]), api.inside(b[0], b[1])) < size * 2) return false;
+      // (the window holds waves from two cells up: a push narrower than that is widened)
+      const fit = push ? { ...push, radius: Math.max(push.radius, 2.2 * cell) } : null;
+      if (alive.length >= MAX_STIRS) alive.shift();
+      alive.push({
+        a: [a[0], a[1]], b: [b[0], b[1]], push: fit, pushed: false, crest, speed, close, age: 0, sharpen: Math.max(1, sharpen),
+        life: Math.max(life, close ? close.seconds * 2.6 : 0), reach: size + 4, seed: (a[0] * 0.37 + a[1] * 0.61) % 6.283,
+      });
       return true;
     },
     update(renderer, dt) {
       if (!(dt > 0)) return;
       dtU.value = Math.min(dt, 0.1);
       clock.value = (clock.value + dtU.value) % 4096;
-      const n = Math.min(pending.length, MAX_TOUCHES);
-      for (let i = 0; i < n; i++) { const [x, z, h, r, f] = pending[i]; touchData[i * 2].set(x, z, h, r); touchData[i * 2 + 1].set(f, 0, 0, 0); }
-      pending.splice(0, n);
-      touchCount.value = n;
+      for (let i = alive.length - 1; i >= 0; i--) if (alive[i].age > alive[i].life) alive.splice(i, 1);
+      alive.forEach(writeStir);
+      stirCount.value = alive.length;
+      for (const s of alive) { s.pushed = true; s.age += dtU.value; }
       renderer.compute(kernels);
       ran = true;
     },

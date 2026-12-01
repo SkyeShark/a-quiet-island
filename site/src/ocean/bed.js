@@ -49,6 +49,8 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
   const origin = uniform(new THREE.Vector2(-128, -158));
   const span = uniform(256);
   const dtU = uniform(0);
+  // the middle of the rock's ground in the world (the first source of kind 0; the window's middle when there is none)
+  const rockMiddle = uniform(new THREE.Vector2(0, 0));
   const node = texture(tex), spillNode = texture(spillTex);
   const inWindow = (uv) => uv.x.greaterThan(0).and(uv.x.lessThan(1)).and(uv.y.greaterThan(0)).and(uv.y.lessThan(1));
   // the texel at a world point; outside the window, deep water with nothing remembered
@@ -72,7 +74,7 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
     node: texture(blank()),
     toLocal: uniform(new THREE.Matrix4()), toWorld: uniform(new THREE.Matrix4()),
     rect: uniform(new THREE.Vector4(0, 0, 1, 1)),          // the heightfield's corner (x, z) and extent, in its frame
-    on: uniform(0), kind: 0, source: null, tex: null,
+    on: uniform(0), kind: uniform(0), source: null, tex: null,
   }));
   const heightOf = (slot, p) => {
     const local = slot.toLocal.mul(vec4(p.x, 0, p.y, 1)).toVar();
@@ -113,7 +115,7 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
     const p = origin.add(vec2(float(ix).add(0.5), float(iz).add(0.5)).mul(span.div(size))).toVar();
     const a = heightOf(slots[0], p).toVar(), b2 = heightOf(slots[1], p).toVar();
     const b = max(a, b2).toVar();
-    const kind = select(b2.greaterThan(a), float(slots[1].kindValue ?? 1), float(slots[0].kindValue ?? 0));
+    const kind = select(b2.greaterThan(a), slots[1].kind, slots[0].kind);
     const dt = max(dtU, 1e-4);
     const m = mem.element(id).toVar();
     const L = (long.length ? levelAt(p) : float(0)).toVar();
@@ -139,11 +141,10 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
     const dry = smoothstep(L.sub(0.35), L.sub(0.05), b);
     textureStore(spillTex, uvec2(ix, iz), vec4(dry.mul(sat(wash.mul(0.6).add(shed.mul(1.0)).add(0.5))), dry.mul(shed), 0, 0));
   });
-  let compute = null, filled = false;
-  const build = () => {
-    compute?.dispose();
-    compute = kernel().compute(size * size, [64]).setName('ocean_bed');
-  };
+  // (one kernel for good: what a set of sources changes is all in uniforms and textures, so new sources, such as the
+  // animal arriving while the piece is already moving, never ask the GPU for a new pipeline)
+  const compute = kernel().compute(size * size, [64]).setName('ocean_bed');
+  let filled = false;
 
   // a heightfield to a texture its slot samples (half floats, filtered)
   const upload = (src) => {
@@ -157,14 +158,22 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
     return t;
   };
 
-  const m4 = new THREE.Matrix4();
+  const m4 = new THREE.Matrix4(), v3 = new THREE.Vector3();
   const readMatrices = () => {
+    let rock = false;
+    rockMiddle.value.set(origin.value.x + span.value / 2, origin.value.y + span.value / 2);
     for (const s of slots) {
       if (!s.source) continue;
       const obj = s.source.object;
       if (obj) { obj.updateWorldMatrix(true, false); s.toWorld.value.copy(obj.matrixWorld); }
       else s.toWorld.value.identity();
       s.toLocal.value.copy(m4.copy(s.toWorld.value).invert());
+      if (!rock && s.kind.value < 0.5) {
+        const r = s.rect.value;
+        v3.set(r.x + r.z / 2, 0, r.y + r.w / 2).applyMatrix4(s.toWorld.value);
+        rockMiddle.value.set(v3.x, v3.z);
+        rock = true;
+      }
       // a source whose heights change (an animal's head rising on its own joints) hands them over again
       if (s.source.refresh?.(s.source.heights)) {
         const data = s.tex.image.data, h = s.source.heights;
@@ -175,7 +184,7 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
   };
 
   const api = {
-    texture: tex, spillTexture: spillTex, origin, span, size,
+    texture: tex, spillTexture: spillTex, origin, span, size, rockMiddle,
     sample, spill, heightNode: (xz) => sample(xz).x,
     // the water's level at a world point from the swell (TSL, any stage)
     level: (xz) => (long.length ? levelAt(xz) : float(0)),
@@ -189,7 +198,7 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
         const s = slots[i];
         s.source = src; s.tex = upload(src); s.node.value = s.tex; s.on.value = 1;
         s.rect.value.set(src.x0, src.z0, src.nx * src.cell, src.nz * src.cell);
-        s.kindValue = src.kind ?? i;
+        s.kind.value = src.kind ?? i;
         src.object?.updateWorldMatrix(true, false);
         for (const [x, z] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
           v.set(src.x0 + x * src.nx * src.cell, 0, src.z0 + z * src.nz * src.cell);
@@ -206,19 +215,17 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
       // the memory starts again: nothing has been wetted or washed yet
       mem.value.array.set(init);
       mem.value.needsUpdate = true;
-      build();
       filled = false;
       return api;
     },
     update(renderer, dt) {
-      if (!compute) build();
       if (filled && !api.active) return;
       dtU.value = Math.max(0, Math.min(dt, 0.1));
       readMatrices();
       renderer.compute(compute);
       filled = true;
     },
-    dispose() { compute?.dispose(); tex.dispose(); spillTex.dispose(); for (const s of slots) s.tex?.dispose(); },
+    dispose() { compute.dispose(); tex.dispose(); spillTex.dispose(); for (const s of slots) s.tex?.dispose(); },
   };
   return api;
 }

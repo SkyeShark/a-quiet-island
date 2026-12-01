@@ -1,27 +1,27 @@
-// Water pouring off what has just come out of the sea: a sheet laid on the depth layer's bottom where it sheds (an
-// island lifted, an animal's head coming up), white where the water runs thick, running down the slope and breaking
-// into runnels as it drains away over a few seconds.
+// Water pouring off rock that has just come out of the sea: a sheet laid on the depth layer's bottom where it sheds
+// (an island lifted). Most of it is clear water, which only wets the rock and glints; it is white where it tumbles,
+// in falls that hang down the fall line and narrow to streams and threads as it drains away over a few seconds.
+// (An animal's flesh sheds through the spray alone: see the note on `shed` below.)
 //
-//   const veil = makeVeil(world, { bed, U, size: 512 });   // size: quads across the depth layer's window
-//   group.add(veil.mesh);
+//   const veil = makeVeil(world, { bed, U, froth, size: 512 });   // size: quads across the depth layer's window;
+//   group.add(veil.mesh);                                         // froth: the sea's froth texture (surface.js)
 //   veil.update(dt)       draws it only while something carried by the depth layer has risen in the last seconds
 import { THREE } from '../world.js';
-import { laceTexture } from './surface.js';
 
-export function makeVeil(world, { bed, U, size = 512, linger = 7 }) {
+export function makeVeil(world, { bed, U, froth, size = 512, linger = 7 }) {
   const {
-    Fn, uniform, texture, positionGeometry, positionWorld, varying, float, vec2, vec3, vec4, max, min, dot, normalize,
-    length, mix, clamp, smoothstep, exp,
+    Fn, uniform, texture, positionGeometry, cameraPosition, positionWorld, varying, float, vec2, vec3, vec4, max, dot,
+    normalize, length, mix, clamp, smoothstep, pow, select, sqrt, atan, dFdx, dFdy,
   } = THREE;
   const sat = (x) => clamp(x, 0, 1);
   const time = uniform(0);
-  const lace = texture(laceTexture());
+  const map = texture(froth);
 
-  // the bottom here, and its slope, from the depth layer (a texel either side)
+  // the bottom's slope from the depth layer, over a metre and a half either side: wide enough to turn smoothly
   const ground = (xz) => {
-    const e = bed.span.div(bed.size);
-    const gx = bed.heightNode(xz.add(vec2(e, 0))).sub(bed.heightNode(xz.sub(vec2(e, 0)))).div(e.mul(2));
-    const gz = bed.heightNode(xz.add(vec2(0, e))).sub(bed.heightNode(xz.sub(vec2(0, e)))).div(e.mul(2));
+    const e = 1.5;
+    const gx = bed.heightNode(xz.add(vec2(e, 0))).sub(bed.heightNode(xz.sub(vec2(e, 0)))).div(2 * e);
+    const gz = bed.heightNode(xz.add(vec2(0, e))).sub(bed.heightNode(xz.sub(vec2(0, e)))).div(2 * e);
     return { slope: vec2(gx, gz) };
   };
 
@@ -34,40 +34,56 @@ export function makeVeil(world, { bed, U, size = 512, linger = 7 }) {
   })();
   const shade = Fn(() => {
     const here = bed.sample(xz).toVar();
-    const b = here.x, shed = here.w;
+    const b = here.x;
+    // (rock only: the depth layer holds an animal's back as a coarse grid of heights, which a sheet laid on it would
+    // show as facets standing off the skin)
+    const shed = here.w.mul(sat(float(1).sub(here.y.mul(2))));
     const { slope } = ground(xz);
     const steep = length(slope).toVar();
-    const down = slope.negate().div(max(steep, 1e-3)).toVar();
-    const across = vec2(down.y.negate(), down.x);
-    // runnels along the fall line, sliding down it: the distance down the slope counts the drop too, so the runnels
-    // run straight down a cliff as well as along a slab
-    // (the lace texture's tile holds nine cells: a tile 10 m across the fall line and 45 m down it gives runnels about
-    // a metre apart and several long, sliding down at about a metre a second)
-    const fall = dot(xz, down).sub(b.mul(1.3));
-    // the runnels wander as they run (their place across the slope drifts with the distance down it, a slow meander
-    // and a quicker one), so the near-constant fall line of a steep skirt does not rule them straight
-    const sideways = dot(xz, across).toVar();
-    const meander = lace.sample(vec2(sideways.div(37), fall.div(23))).r.sub(0.5).mul(2.6)
-      .add(lace.sample(vec2(sideways.div(11), fall.div(6.5)).add(0.5)).r.sub(0.5).mul(0.7));
-    const flow = vec2(sideways.add(meander).div(6.5), fall.sub(time.mul(1.2)).div(38)).toVar();
-    const streak = lace.sample(flow).r.mul(0.7).add(lace.sample(flow.mul(vec2(2.3, 1.9)).add(0.41)).r.mul(0.3)).toVar();
-    // the water is heaviest just after the bottom comes out and low down, near the sea; it drains to a wet film,
-    // then to nothing
-    const low = sat(float(1).sub(b.div(12)));
-    // white where the water tumbles: runnels down the fall line, more of them low down and the moment it comes out
-    const fresh = shed.mul(shed);
-    const runnel = smoothstep(float(0.62).sub(fresh.mul(0.14)), float(0.86).sub(fresh.mul(0.1)), streak).toVar();
-    const white = runnel.mul(low.mul(low).mul(0.75).add(0.25)).mul(shed).toVar();
-    // the clear water running over the rest of it only darkens it a little
-    const film = shed.mul(0.18);
-    const alpha = sat(white.mul(0.9).add(film)).toVar();
-    // the foam lit like the sea's: the key light on the slope, the sky all round
+    // Streams. Water that leaves rock gathers where the rock lets it and runs from there down to the sea: an island's
+    // skirt falls away from its middle, so a stream keeps to one bearing from the rock's middle. Which bearings carry
+    // a stream, how wide it is and how high up it starts are read from the froth's cloudy field along the bearing
+    // alone (a whole number of its tiles fits round the rock, so there is no seam): a stream is then an unbroken line
+    // from its source to the water whatever the rock does under it.
+    const away = xz.sub(bed.rockMiddle).toVar();
+    const turn0 = atan(away.y, away.x).div(6.2831853).toVar();
+    // (the bearing jumps by a whole turn across one line: the texture's filter is told how fast the bearing really
+    // changes from pixel to pixel, worked out from the place, so that line does not show)
+    const far2 = max(dot(away, away), 1).mul(6.2831853);
+    const turnX = away.x.mul(dFdx(away.y)).sub(away.y.mul(dFdx(away.x))).div(far2), turnY = away.x.mul(dFdy(away.y)).sub(away.y.mul(dFdy(away.x))).div(far2);
+    const read = (bearing, round, v) => map.sample(vec2(bearing.mul(round), v)).grad(vec2(turnX.mul(round), dFdx(v)), vec2(turnY.mul(round), dFdy(v)));
+    // (a stream wanders a little as it falls: its bearing drifts with the height, by well under a stream's width per
+    // metre, so it stays one line)
+    const turn = turn0.add(read(turn0, 9, b.div(31)).a.sub(0.5).mul(0.004)).toVar();
+    const gather = read(turn, 96, float(0.21)).a.mul(0.62).add(read(turn, 320, float(0.63)).a.mul(0.38));
+    const source = read(turn, 40, float(0.83)).a.mul(7).add(0.8);                 // metres above the sea where it starts
+    // The moment the bottom comes out two fifths of the skirt is falls; as the water drains the line the field must
+    // stand above rises, and the falls narrow to streams, then to threads, then stop.
+    const share = shed.mul(shed).mul(0.42).mul(smoothstep(0.02, 0.1, steep)).toVar();
+    // (the value under which a share p of the sum of two even fields, weighted 0.62 and 0.38, lies)
+    const p = share.oneMinus();
+    const line = select(p.lessThan(0.694), p.sub(0.306).mul(0.62).add(0.38), float(1).sub(sqrt(max(p.oneMinus(), 0).mul(0.4712))));
+    // (falling water is streaked along its fall and comes down in pulses: beads sliding down each stream at the pace
+    // of water falling a few metres)
+    const beads = read(turn, 672, b.mul(1.25).add(time.mul(3.2)).div(5.5)).toVar();
+    const white = smoothstep(line.sub(0.01), line.add(0.04), gather).mul(smoothstep(source.sub(0.6), source, b).oneMinus())
+      .mul(beads.g.mul(0.6).add(0.55)).mul(sat(share.mul(40))).toVar();
+    // the clear water over the rest of it: a film that darkens the rock a little and shows the sky at a grazing view
     const n = normalize(vec3(slope.x.negate(), 1, slope.y.negate()));
+    const V = normalize(cameraPosition.sub(positionWorld));
+    const glance = pow(sat(float(1).sub(dot(n, V))), 4);
+    const film = shed.mul(0.16).add(shed.mul(glance).mul(0.3));
+    const alpha = sat(white.mul(0.95).add(film)).toVar();
+    // the white water lit like the sea's foam (the key light on the slope, the sky all round, the moon as the sea's
+    // foam takes it); the film returns the sky at a glance and the sun's glints off its ripples
     const L = U.lightDir;
-    const E = vec3(U.lightColor).mul(smoothstep(-0.02, 0.06, L.y));
-    const light = E.mul(max(dot(n, L), 0).mul(0.7).add(0.3)).add(U.skyIrradiance ?? vec3(1)).div(Math.PI);
-    const foamLit = vec3(U.foamColor).mul(streak.mul(0.3).add(0.7)).mul(light);
-    return vec4(foamLit.mul(sat(white.div(max(alpha, 1e-3)))), alpha);
+    const E = vec3(U.lightColor).mul(smoothstep(-0.02, 0.06, L.y)).toVar();
+    const key = E.mul(mix(float(1), U.moonWhite, U.night));
+    const sky = vec3(U.skyIrradiance);
+    const foamLit = vec3(U.whiteColor).mul(beads.r.mul(0.3).add(0.75)).mul(key.mul(max(dot(n, L), 0).mul(0.7).add(0.3)).add(sky)).div(Math.PI);
+    const glints = pow(beads.r, 5).mul(4).mul(max(dot(n, L), 0));
+    const wet = sky.div(Math.PI).mul(glance).mul(0.6).add(E.mul(glints).mul(0.25));
+    return vec4(foamLit.mul(white).add(wet.mul(film)).div(max(alpha, 1e-3)), alpha);
   })();
   material.outputNode = shade;
   material.opacityNode = shade.a;
@@ -94,7 +110,8 @@ export function makeVeil(world, { bed, U, size = 512, linger = 7 }) {
   mesh.userData.noSupportCheck = true;
 
   // shown only while something the depth layer carries has been rising (faster than any breath) in the last seconds;
-  // and for the first moments, so its pipeline is built while the page warms up rather than when it is first needed
+  // and for the first moments, so that a page which does not build its pipelines ahead builds this one while it warms
+  // up rather than when the water first pours
   let left = 0.6;
   const heights = new Map();
   return {
@@ -112,6 +129,6 @@ export function makeVeil(world, { bed, U, size = 512, linger = 7 }) {
       left = rising ? linger : Math.max(0, left - dt);
       mesh.visible = left > 0;
     },
-    dispose() { mesh.removeFromParent(); geometry.dispose(); material.dispose(); lace.value.dispose(); },
+    dispose() { mesh.removeFromParent(); geometry.dispose(); material.dispose(); },
   };
 }
