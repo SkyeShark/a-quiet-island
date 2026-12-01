@@ -409,6 +409,7 @@ export async function makeOcean(world, options = {}) {
       if (spec.island) beds.push(islandBed(spec.island));
       if (spec.kraken?.measures?.back) beds.push(backBed(spec.kraken));
       bed.set(beds);
+      local.forgetBed();
       layersLive = true;
       return api;
     },

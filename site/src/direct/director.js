@@ -171,7 +171,11 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
       const k = Math.min(1, dt * 1.5);
       S.wake -= S.wake * k; S.rise -= S.rise * k; S.flush -= S.flush * k * 0.6; S.lift -= S.lift * k; S.lids -= S.lids * k;
       go('orbit', 5);
-      if (world.t > S.nextStir) { K?.stir?.(['tip', 'glow', 'shift'][Math.floor(Math.random() * 3)]); S.nextStir = world.t + TIMES.stirEvery[0] + Math.random() * (TIMES.stirEvery[1] - TIMES.stirEvery[0]); }
+      if (world.t > S.nextStir) {
+        // a movement in its sleep; the glow only shows in the dark
+        const kinds = (K?.oct?.uniforms?.night?.value ?? 0) > 0.3 ? ['tip', 'glow', 'shift'] : ['tip', 'shift'];
+        K?.stir?.(kinds[Math.floor(Math.random() * kinds.length)]);
+        S.nextStir = world.t + TIMES.stirEvery[0] + Math.random() * (TIMES.stirEvery[1] - TIMES.stirEvery[0]); }
     } else if (S.mode === 'waking') {
       const u = sinceLine('wake');
       if (!S.rose && u >= TIMES.eye[0]) { S.rose = true; sound?.play?.('rise'); }   // water pours off as the head lifts

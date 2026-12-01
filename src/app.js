@@ -8,7 +8,14 @@ import { makeSound } from './sound/index.js';
 // the piece's origin is the animal's middle; the island's own middle sits behind it, over the mantle
 const ISLAND_AT = new THREE.Vector3(0, 0, -38);
 const canvas = document.getElementById('view'), veil = document.getElementById('veil'), line = document.getElementById('line');
-const say = (s) => { if (line) line.textContent = s; };
+// the loading line under the title; each change also closes a stage in the boot's timing (__sfp.info.stages, seconds)
+const stages = [];
+let stageName = 'the page', stageAt = performance.now();
+const say = (s) => {
+  const name = s.replace(/\s+\d+ \/ \d+$/, '') || 'the first frames';
+  if (name !== stageName) { const now = performance.now(); stages.push([stageName, +((now - stageAt) / 1000).toFixed(2)]); stageName = name; stageAt = now; }
+  if (line) line.textContent = s;
+};
 
 async function boot() {
   // what is being fetched or built, in a few plain words under the title while the veil is up
@@ -56,9 +63,16 @@ async function boot() {
     // the creature file: the lighter copy made from the public one (meshopt geometry, WebP maps) unless the address
     // names another (?creature=<path under the engine's checkout>, e.g. work/bestiary/octopus/octopus.glb)
     const k = await makeKraken(world, { scale: 450, parent: holder, glb: world.params.get('creature') || '../assets/kraken/octopus.glb' });
+    // posed asleep before anything sees it: its first frame in the scene must not be the file's bind pose, or the sea
+    // reads the back settling into its rest as the bottom rising and heaves a wall of water over the turrets
+    for (let i = 0; i < 3; i++) k.update(1 / 60, world.t);
+    holder.updateMatrixWorld(true);
     try { await world.renderer.compileAsync(holder, world.camera, world.scene); } catch (e) { console.warn('kraken: compile ahead failed', e); }
     world.scene.add(holder);
-    if (island) { k.mount.add(island.group); carrier.removeFromParent(); }
+    if (island) {
+      k.mount.add(island.group); carrier.removeFromParent();
+      k.setShore({ heightAt: island.heightAt, at: [ISLAND_AT.x, ISLAND_AT.z] });   // the arms keep clear of the real shore
+    }
     // its lights in the skin show only in the dark
     const night = k.oct?.uniforms?.night;
     world.onFrame((dt, t) => { k.update(dt, t); if (night) night.value = Math.max(0, Math.min(1, (-world.sky.sunDir.y - 0.04) / 0.14)); });
@@ -116,11 +130,19 @@ async function boot() {
     const post = await makePost(world);
     world.draw = () => post.render();
   }
+  // ?precompile=1 builds the scene's pipelines in parallel before the first frame. Measured 12-01: it does not pay
+  // here (14 s of compiling, then 12 s of first frames, against 15 s without), because the frames draw through the
+  // finishing chain's attachments and need pipelines of their own; kept as a switch for comparing.
+  if (world.params.get('precompile') === '1') {
+    say('the shaders');
+    try { await world.renderer.compileAsync(world.scene, world.camera); } catch (e) { console.warn('compile ahead failed', e); }
+  }
   say('');
   const warm = await world.warmUp();
   veil.style.opacity = '0';
   world.start();
   started = true;
+  say('the animal (moving already)');
   const shown = performance.now();
   // the animal, while the island already floats there; a touch meanwhile is kept until it is in
   if (want.has('kraken')) {
@@ -130,10 +152,12 @@ async function boot() {
     // and the sea knows the animal: its head and back in the shallows, a collar and wake round every arm that stands
     if (ocean) { ocean.setDepth({ island, kraken }); ocean.addLocal({ kraken }); }
   }
+  say('ready');
+  if (line) line.textContent = '';
   // ready: every part is in (what tests and stills wait for)
   window.__sfp = {
     ready: true, world, director, input, score, place, ocean, island, kraken, forest,
-    info: { hours: world.hours, warmSeconds: +warm.toFixed(1), krakenAfterShown: +((performance.now() - shown) / 1000).toFixed(1) },
+    info: { hours: world.hours, warmSeconds: +warm.toFixed(1), krakenAfterShown: +((performance.now() - shown) / 1000).toFixed(1), stages },
     stats: () => ({ ...world.stats(), mode: director.S.mode }),
   };
 }

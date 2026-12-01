@@ -276,6 +276,9 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
       ran = true;
     },
     get ran() { return ran; },
+    // the bed under the window was given new bodies all at once (setDepth): its next reading starts afresh instead of
+    // counting the new bottom as a rise (an animal's back appearing there would heave a wall of water)
+    forgetBed() { bedPrev.value.array.fill(-1000); bedPrev.value.needsUpdate = true; },
     dispose() { for (const k of kernels) k.dispose(); out.dispose(); },
   };
   return api;
