@@ -66,7 +66,7 @@ async function boot() {
   if (params.get('shadow') !== '0') setupSunShadow(world, { radius: view === 'species' ? 40 : 80, mapSize: num('shadowmap', undefined) });
   const carrier = new THREE.Group(); // what the piece moves: the animal's mount
   scene.add(carrier);
-  let part, info, later = null;
+  let part, info, later = null, post = null;
   const tour = []; // camera stops: [x, y, z, tx, ty, tz, fov]
   if (view === 'species') {
     const name = params.get('d') || 'pineOld';
@@ -104,7 +104,9 @@ async function boot() {
     part = view === 'empty' ? none : await grow();
     island.group.add(part.group);
     // the forest made once everything else is drawn and warm: what it adds alone (its load, then the frames that
-    // compile its materials, each drained on the GPU)
+    // compile its materials, each drained on the GPU). compile: 'ahead' builds its pipelines first as the piece does
+    // (post.js compile: `buildMs` is the part that holds the main thread, `compileMs` the whole wait), true through
+    // three's own compileAsync.
     later = async (frames = 8, { compile = false } = {}) => {
       const a = performance.now();
       const f = await grow();
@@ -113,8 +115,14 @@ async function boot() {
       part = f;
       world.stop();
       const programs0 = renderer.info.memory.programs;
-      let compileMs = null;
-      if (compile) { const b = performance.now(); await renderer.compileAsync(scene, camera); compileMs = Math.round(performance.now() - b); }
+      let compileMs = null, buildMs = null;
+      if (compile === 'ahead' && post) {
+        const b = performance.now();
+        const done = post.compile(f.group);
+        buildMs = Math.round(performance.now() - b);
+        await done;
+        compileMs = Math.round(performance.now() - b);
+      } else if (compile) { const b = performance.now(); await renderer.compileAsync(scene, camera); compileMs = Math.round(performance.now() - b); }
       const times = [];
       for (let i = 0; i < frames; i++) {
         const b = performance.now();
@@ -123,7 +131,7 @@ async function boot() {
         times.push(Math.round(performance.now() - b));
       }
       world.start();
-      return { madeMs: Math.round(made), compileMs, frames: times, programs: [programs0, renderer.info.memory.programs], stats: { ...f.stats(), designs: undefined }, gpu: f.gpuMemory() };
+      return { madeMs: Math.round(made), buildMs, compileMs, frames: times, programs: [programs0, renderer.info.memory.programs], stats: { ...f.stats(), designs: undefined }, gpu: f.gpuMemory() };
     };
     // the piece's three shots, about this island: the asleep orbit (290 m round it, 30 m up, a 33 degree lens), the
     // eye shot (low over the water 140 m off its bow, a 20 degree lens), the wide shot (640 m out, 96 m up, 36 degrees);
@@ -161,7 +169,7 @@ async function boot() {
 
   if (params.get('post') !== '0') { // as the piece itself draws: through its finishing chain unless told not to
     const { makePost } = await import('../post.js');
-    const post = await makePost(world);
+    post = await makePost(world);
     world.draw = () => post.render();
   }
   say('');

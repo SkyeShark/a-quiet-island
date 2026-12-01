@@ -1,21 +1,21 @@
 {
  "format": "quiet-island-forest-design/2",
  "design": "juniperMat",
- "species": "Skerry Juniper (mat)",
+ "species": "Skerry Juniper (prostrate)",
  "tier": "full",
- "designKey": "0bbec22a",
+ "designKey": "dc8048f8",
  "plant": {
-  "height": 1.8175059333443642,
-  "boxRadius": 1.7968858517706394,
-  "crownRadius": 1.4084919637229827,
-  "crownArea": 7.279371866774393,
-  "framedDist": 34.750246697357554,
-  "nearDist": 34.750246697357554,
+  "height": 0.7719961889088154,
+  "boxRadius": 1.2244895860785618,
+  "crownRadius": 0.9746547329736994,
+  "crownArea": 3.106973793013308,
+  "framedDist": 19.33601559453978,
+  "nearDist": 19.33601559453978,
   "refFov": 42,
   "centerLocal": [
-   -0.08048778361225663,
-   -1.382510242903297,
-   -0.004698810142552845
+   -0.03510341343958845,
+   -1.2248989548635785,
+   0.006926803937847878
   ],
   "transmit": [
    0.16,
@@ -29,22 +29,22 @@
   "side": 384,
   "center": [
    0,
-   0.2735973782837391,
+   -0.08707799715921283,
    0
   ],
-  "radius": 1.9061421734738757,
-  "height": 1.8175059333443642,
-  "opacity": 0.7322503419972642,
-  "gain": 0.9432760024714533,
+  "radius": 1.3317860258345526,
+  "height": 0.7719961889088154,
+  "opacity": 0.691471455838972,
+  "gain": 0.910088871843076,
   "calibration": {
-   "gain": 0.9432760024714533,
-   "rungPx": 53697,
-   "impostorPx": 56926,
-   "size": 162,
-   "distance": 34.750246697357554
+   "gain": 0.910088871843076,
+   "rungPx": 70862,
+   "impostorPx": 77863,
+   "size": 203,
+   "distance": 19.33601559453978
   },
   "roughness": 0.8737187418999887,
-  "windWeight": 0.18000000000000319,
+  "windWeight": 0.15927242051650664,
   "canopy": [
    0,
    6,

@@ -1,26 +1,26 @@
 {
  "format": "quiet-island-forest-design/2",
- "design": "raspberry",
- "species": "Skerry Raspberry",
- "tier": "full",
- "designKey": "10adf245",
+ "design": "pineLow",
+ "species": "Skerry Scots Pine (low)",
+ "tier": "light",
+ "designKey": "6f6af93f",
  "plant": {
-  "height": 1.8831115663051605,
-  "boxRadius": 1.1132353094872087,
-  "crownRadius": 0.9651265505599672,
-  "crownArea": 1.090875337901863,
-  "framedDist": 21.28257598737045,
-  "nearDist": 21.28257598737045,
+  "height": 4.480552611872554,
+  "boxRadius": 2.849763940088451,
+  "crownRadius": 3.4825441945620135,
+  "crownArea": 8.142248811289342,
+  "framedDist": 113.45415931811158,
+  "nearDist": 113.45415931811158,
   "refFov": 42,
   "centerLocal": [
-   0.2723466990918456,
-   0.10931505226266414,
-   -0.06342679629839774
+   1.8542821869422452,
+   0.09567612098943357,
+   1.0424649877054664
   ],
   "transmit": [
-   0.3,
-   0.46,
-   0.18
+   0.16,
+   0.26,
+   0.12
   ]
  },
  "impostor": {
@@ -29,31 +29,31 @@
   "side": 384,
   "center": [
    0,
-   0.9375542174093425,
+   2.240276305936277,
    0
   ],
-  "radius": 1.487440606734106,
-  "height": 1.8831115663051605,
-  "opacity": 0.44850766245064555,
-  "gain": 1.1361302005794336,
+  "radius": 4.955263379342482,
+  "height": 4.480552611872554,
+  "opacity": 0.3939173518869911,
+  "gain": 0.8587673145451729,
   "calibration": {
-   "gain": 1.1361302005794336,
-   "rungPx": 37370,
-   "impostorPx": 32892,
-   "size": 206,
-   "distance": 21.28257598737045
+   "gain": 0.8587673145451729,
+   "rungPx": 5625,
+   "impostorPx": 6550,
+   "size": 129,
+   "distance": 113.45415931811158
   },
-  "roughness": 0.8608302633819371,
-  "windWeight": 0.28000000000000064,
+  "roughness": 0.5831336578215887,
+  "windWeight": 0.7156070503457259,
   "canopy": [
-   0,
-   6,
-   0
+   1.8542821869422452,
+   0.09567612098943357,
+   1.0424649877054664
   ],
   "transmit": [
-   0.3,
-   0.46,
-   0.18
+   0.16,
+   0.26,
+   0.12
   ],
   "size": [
    576,
@@ -121,6 +121,6 @@
   }
  },
  "cards": null,
- "speciesKey": "raspberry",
+ "speciesKey": "pine",
  "bark": null
 }
