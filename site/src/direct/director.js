@@ -62,35 +62,41 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
   }
 
   // ---- shots: each gives where the camera stands, what it looks at, and its lens ----
-  const shot = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 34 };
-  const from = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 34 }, to = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 34 };
+  // and, for frames narrower than it was composed for (a square card, a tall phone): `across`, the frame shape whose
+  // width a narrower frame keeps (it opens its lens to see as much across), and `lift`, the degrees a phone's tall
+  // frame tilts up, so the extra height goes to the sky and what rises into it rather than to the near sea
+  const blank = () => ({ pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 34, across: 1.5, lift: 0 });
+  const shot = blank(), from = blank(), to = blank();
   const shots = {
     // asleep: a slow circle round the island, low over the water. It starts where the poster was taken
     // (POSTER_ANGLE), so the still the page shows while it loads fades straight into the moving piece.
     orbit(o) {
       const a = S.orbit;
       o.pos.set(islandAt.x + Math.sin(a) * 178, 15 + Math.sin(world.t * 0.11) * 1.5, islandAt.z + Math.cos(a) * 178);
-      o.look.set(islandAt.x, 6, islandAt.z); o.fov = 28;
+      o.look.set(islandAt.x, 6, islandAt.z); o.fov = 28; o.across = 1.5; o.lift = 9;
     },
-    // waking: low over the water off the island's bow, on a long lens, where the eye will come up
+    // waking: low over the water off the island's bow, on a long lens, where the eye will come up (a compact subject:
+    // a narrow frame keeps less across, so the eye stays large)
     eye(o) {
       const out = tmp.set(eye.x, 0, eye.z - islandAt.z); const d = out.length() || 1; out.multiplyScalar(1 / d);
       const side = S.eyeSide || 1, c = Math.cos(0.5 * side), s = Math.sin(0.5 * side);
       o.pos.set(eye.x + (out.x * c - out.z * s) * 132, 9, eye.z + (out.x * s + out.z * c) * 132);
-      o.look.set(eye.x, 4, eye.z); o.fov = 20;
+      o.look.set(eye.x, 4, eye.z); o.fov = 20; o.across = 1.2; o.lift = 2;
     },
     // awake: back and higher, the whole animal and its island in one frame (the standing arms reach about 200 m out)
     wide(o) {
       const a = S.wideAngle;
       o.pos.set(Math.sin(a) * 500, 78 + Math.sin(world.t * 0.07) * 5, Math.cos(a) * 500);
-      o.look.set(0, 38, -12); o.fov = 36;
+      o.look.set(0, 38, -12); o.fov = 36; o.across = 1.5; o.lift = 7;
     },
   };
-  // a narrow frame (a square card, a tall phone) keeps what a wide frame sees across: it opens the lens instead
-  const lens = (fov) => {
-    if (camera.aspect >= 1.5) return fov;
-    return Math.min(78, (2 * Math.atan(Math.tan((fov * Math.PI) / 360) * 1.5 / camera.aspect) * 180) / Math.PI);
+  // a frame narrower than `across` keeps what that frame sees across: it opens the lens instead
+  const lens = (fov, across) => {
+    if (camera.aspect >= across) return fov;
+    return Math.min(78, (2 * Math.atan(Math.tan((fov * Math.PI) / 360) * across / camera.aspect) * 180) / Math.PI);
   };
+  // how tall the frame is, from 0 (square or wider) to 1 (a phone held upright, about 9:19.5)
+  const tallness = () => Math.max(0, Math.min(1, (1 - camera.aspect) / 0.54));
   // The camera travels between two places round the island, never through it: the angle about the island's axis, the
   // distance from it and the height are eased separately.
   function swing(a, b, k, out) {
@@ -106,7 +112,7 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
   shots.orbit(shot);
   function go(name, dur) {
     if (cut.name === name) return;
-    from.pos.copy(shot.pos); from.look.copy(shot.look); from.fov = shot.fov;
+    from.pos.copy(shot.pos); from.look.copy(shot.look); from.fov = shot.fov; from.across = shot.across; from.lift = shot.lift;
     cut = { name, t: 0, dur };
   }
 
@@ -213,15 +219,19 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
       cut.t += dt;
       shots[cut.name](to);
       const k = ease(cut.t / cut.dur);
-      if (k < 1) { swing(from.pos, to.pos, k, shot.pos); shot.look.lerpVectors(from.look, to.look, k); shot.fov = from.fov + (to.fov - from.fov) * k; }
-      else { shot.pos.copy(to.pos); shot.look.copy(to.look); shot.fov = to.fov; }
+      if (k < 1) {
+        swing(from.pos, to.pos, k, shot.pos); shot.look.lerpVectors(from.look, to.look, k);
+        for (const p of ['fov', 'across', 'lift']) shot[p] = from[p] + (to[p] - from[p]) * k;
+      } else { shot.pos.copy(to.pos); shot.look.copy(to.look); shot.fov = to.fov; shot.across = to.across; shot.lift = to.lift; }
     }
     if (!world.hasFixedCamera) {
       camera.position.copy(shot.pos);
       const tilt = input?.tilt;
       if (tilt?.ok) { camera.position.x += tilt.yaw * 26 * Math.cos(S.orbit); camera.position.z -= tilt.yaw * 26 * Math.sin(S.orbit); camera.position.y = Math.max(3, camera.position.y + tilt.pitch * 16); }
       camera.lookAt(shot.look);
-      const f = lens(shot.fov);
+      const up = shot.lift * tallness();
+      if (up > 0) camera.rotateX((up * Math.PI) / 180);
+      const f = lens(shot.fov, shot.across);
       if (Math.abs(camera.fov - f) > 0.01) { camera.fov = f; camera.updateProjectionMatrix(); }
     }
 

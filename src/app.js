@@ -35,11 +35,31 @@ async function boot() {
   const forestQuality = world.params.get('forest') || 'auto';
   const forestModule = want.has('forest') ? import('./forest/index.js').then((m) => { m.prefetchForest({ quality: forestQuality }); return m; }) : null;
   let ocean = null, island = null, kraken = null, post = null;
+
+  // The finishing chain and the sun's shadow come first, so that one frame of the sky alone makes their render
+  // contexts. From then on each part's pipelines are built in the background (post.compile) the moment the part is
+  // made, while the next one downloads, instead of one after another on the first frames once everything has loaded
+  // (?precompile=0 does that, for comparing; measured 12-01: 17-23 s to a moving picture against 20-27 s).
+  if (world.params.get('post') !== '0') {
+    say('the light');
+    const { makePost } = await import('./post.js');
+    post = await makePost(world);
+    world.draw = () => post.render();
+  }
+  if (want.has('forest') && want.has('island')) (await forestModule).setupSunShadow(world);   // the forest's light: its crowns shade themselves
+  const ahead = !!post && world.params.get('precompile') !== '0';
+  const compiling = [];
+  const compileAhead = (object) => {
+    if (ahead && object) compiling.push(post.compile(object).catch((e) => console.warn('compile ahead failed', e)));
+  };
+  if (ahead) await world.frame(1 / 60);
+
   if (want.has('ocean')) {
     say('the sea');
     const { makeOcean } = await import('./ocean/index.js');
     ocean = await makeOcean(world, { tier: world.params.get('sea') || 'auto' });   // auto: light where the main pointer is a finger
     world.onFrame((dt, t) => ocean.update(dt, t));
+    compileAhead(ocean.group);
   }
   // The animal loads after everything else is drawing (loadKraken, below). Until it is in, the island rests on a
   // carrier where the animal's mount rests (the origin, unturned), so nothing moves when it changes hands.
@@ -54,6 +74,7 @@ async function boot() {
     carrier.add(island.group);
     // the sea knows the island is there: waves die on its shore, the shallows over its skirt, the foam line
     if (ocean) ocean.setDepth({ island });
+    compileAhead(island.group);
   }
   async function loadKraken() {
     const { makeKraken } = await import('./kraken/index.js');
@@ -83,15 +104,16 @@ async function boot() {
   let forest = null;
   if (want.has('forest') && island) {
     say('the trees');
-    const { makeForest, setupSunShadow } = await forestModule;
-    setupSunShadow(world);                                 // the forest then holds the sun's shadow frame on its plants
+    const { makeForest } = await forestModule;
     // plants stand where the terrain tool left soil: trees in its tree-root pockets, scrub and heath on soil and heath
+    // (the sun's shadow was set up above: the forest holds its frame on its plants)
     forest = await makeForest(world, {
       heightAt: island.heightAt, cover: island.cover, bounds: island.bounds, seed: 7, quality: forestQuality,
       onStage: (name, i, of) => say(`the trees  ${i} / ${of}`),
     });
     island.group.add(forest.group);
     world.onFrame((dt, t) => forest.update(dt, t));
+    compileAhead(forest.group);
   }
 
   const input = makeInput(canvas);
@@ -130,23 +152,7 @@ async function boot() {
     if (next !== ratio) { ratio = next; slow = 0; quick = 0; calm = 2; world.renderer.setPixelRatio(ratio); dispatchEvent(new Event('resize')); }
   });
 
-  if (world.params.get('post') !== '0') {
-    say('the light');
-    const { makePost } = await import('./post.js');
-    post = await makePost(world);
-    world.draw = () => post.render();
-  }
-  // ?precompile=1: the parts' pipelines built together in the background before the first frames, instead of each on
-  // the first frame that draws it, one after another. One frame of the sky alone comes first: it makes the render
-  // contexts of the finishing chain and the sun's shadow, which the compile files its work under. Not yet the
-  // default: measured only with other GPU work running, it was not clearly faster.
-  if (post && world.params.get('precompile') === '1') {
-    say('the shaders');
-    const parts = [ocean?.group, carrier].filter(Boolean), was = parts.map((g) => g.visible);
-    parts.forEach((g) => { g.visible = false; });
-    try { await world.frame(1 / 60); } finally { parts.forEach((g, i) => { g.visible = was[i]; }); }
-    try { await post.compile(world.scene); } catch (e) { console.warn('compile ahead failed', e); }
-  }
+  if (compiling.length) { say('the shaders'); await Promise.all(compiling); }
   say('');
   const warm = await world.warmUp();
   veil.style.opacity = '0';

@@ -2,6 +2,7 @@
 // server: every request to the made-up origin below is answered straight from disk.
 //   node tools/look.mjs --page=play.html --q="time=15&seed=7" --size=1920x1080 --wait=4 --shots=3 --gap=2 --tag=a
 //   --eval="<js>" runs in the page before the first still; --after="<js>" before each later still.
+//   --mobile opens it as a phone would (touch, a mobile viewport): --size=390x844 --dpr=3 --mobile
 // Where the files come from:
 //   /lib/...            an eidoverse-video checkout (EIDOVERSE_DIR; default: three folders up, where this piece is built)
 //   /three/build|addons its node_modules/three (the engine's own three.js)
@@ -42,7 +43,12 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true,
   args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--force_high_performance_gpu'],
 });
-const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: +flag('dpr', '1') });
+// --mobile: a phone's page (touch, a mobile viewport, so `(pointer: coarse)` matches and the parts pick their light
+// tiers as on a phone); --size and --dpr as a phone has them, e.g. --size=390x844 --dpr=3. The GPU is still this one.
+const page = await browser.newPage({
+  viewport: { width: W, height: H }, deviceScaleFactor: +flag('dpr', '1'),
+  ...(has('mobile') ? { isMobile: true, hasTouch: true } : {}),
+});
 const served = [], missing = [], logs = [];
 await page.route(`${ORIGIN}/**`, async (route) => {
   const u = decodeURIComponent(new URL(route.request().url()).pathname);
