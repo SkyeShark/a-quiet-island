@@ -122,14 +122,15 @@ export function makeOcean(scene, sky, { rings = 120, segments = 160, radius = 14
     // the water's own colour: deep blue-green, brighter where a crest is thin and the sun is behind it
     const crest = clamp(s.w.mul(0.22).add(0.5), 0, 1);
     const through = pow(clamp(dot(V, sky.u.lightDir).negate().mul(0.5).add(0.5), 0, 1), 2);
-    const body = mix(vec3(0.004, 0.030, 0.052), vec3(0.01, 0.20, 0.19), crest.mul(float(0.25).add(through.mul(0.75)))).mul(sky.u.day);
+    const body = mix(vec3(0.004, 0.030, 0.052), vec3(0.01, 0.20, 0.19), crest.mul(float(0.25).add(through.mul(0.75)))).mul(sky.u.day)
+      .add(vec3(0.0015, 0.006, 0.013).mul(sky.u.night));           // at night the near water keeps a little depth instead of going black
     // the pale flank under the surface close to the creature
     const shallow = smoothstep(1.55, 0.95, e);
     const water = mix(body, vec3(0.05, 0.34, 0.33).mul(sky.u.day), shallow.mul(0.55));
     const col = mix(water, mirror, fres).toVar();
     // the key light's glitter path
     const spec = pow(max(dot(normalize(R), sky.u.lightDir), 0), 520).mul(3.2).add(pow(max(dot(normalize(R), sky.u.lightDir), 0), 48).mul(0.10));
-    col.addAssign(sky.u.lightColor.mul(spec).mul(far.mul(0.75).add(0.25)));
+    col.addAssign(sky.u.lightColor.mul(spec).mul(far.mul(0.75).add(0.25)).mul(float(1).sub(sky.u.night.mul(0.6))));
     // foam: pinched crests, the lap round the creature, its wake, and the water it sheds when it stirs
     const grain = mx_noise_float(vec3(vXZ.mul(0.21), u.time.mul(0.35))).mul(0.5).add(0.5);
     const patch = mx_noise_float(vec3(vXZ.mul(0.035), u.time.mul(0.12))).mul(0.5).add(0.5);
@@ -139,9 +140,13 @@ export function makeOcean(scene, sky, { rings = 120, segments = 160, radius = 14
     const shore = smoothstep(1.34, 1.02, e.add(lap)).mul(smoothstep(0.80, 1.0, e)).mul(grain.mul(0.75).add(0.35));
     const behind = clamp(q.y.negate().div(u.islandHalf.y), 0, 40);  // lengths behind its middle
     const spread = u.islandHalf.x.mul(float(0.9).add(behind.mul(0.42)));
-    const inV = smoothstep(spread, spread.mul(0.82), abs(q.x)).mul(smoothstep(0.3, 1.1, behind)).mul(exp(behind.mul(-0.16)));
-    const edge = smoothstep(spread.mul(0.55), spread.mul(0.97), abs(q.x));
-    const wakeFoam = inV.mul(edge.mul(0.85).add(grain.mul(0.5))).mul(u.wake);
+    // two soft arms that wander and break up, and a narrower churned trail between them
+    const across = abs(q.x.add(patch.sub(0.5).mul(spread).mul(0.3)));
+    const offArm = across.sub(spread.mul(0.86)).div(spread.mul(0.13).add(5));
+    const arm = exp(offArm.mul(offArm).negate()).mul(smoothstep(0.3, 0.7, grain.mul(0.55).add(patch.mul(0.6))));
+    const trail = smoothstep(u.islandHalf.x.mul(0.85), u.islandHalf.x.mul(0.2), across).mul(smoothstep(0.42, 0.78, patch.mul(0.65).add(grain.mul(0.45))));
+    const along = smoothstep(0.3, 1.1, behind).mul(exp(behind.mul(-0.2)));
+    const wakeFoam = along.mul(arm.mul(0.85).add(trail.mul(0.5))).mul(u.wake);
     const shed = smoothstep(1.9, 1.0, e).mul(smoothstep(0.8, 1.0, e)).mul(patch.mul(0.6).add(grain.mul(0.6))).mul(u.stir);
     const foam = clamp(crestFoam.mul(0.55).add(shore.mul(0.9)).add(wakeFoam).add(shed), 0, 1);
     const foamCol = vec3(0.86, 0.90, 0.92).mul(sky.u.day.mul(0.9).add(0.03)).add(sky.u.lightColor.mul(0.12));

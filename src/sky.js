@@ -140,6 +140,7 @@ export function makeSky(scene, { octaves = 4, seed = 1 } = {}) {
   const hemi = new THREE.HemisphereLight(0xffffff, 0x223344, 1);
   scene.add(sunLight, sunLight.target, hemi);
 
+  const NIGHT_DIR = new THREE.Vector3(0.35, 0.82, 0.45).normalize();
   const state = { sunElevDeg: 45, moonElevDeg: -45, phase: 0.5, lit: 1, hours: 12, day: 1 };
   function setTime(date, latitudeDeg) {
     const sm = sunMoon(date, latitudeDeg);
@@ -150,12 +151,14 @@ export function makeSky(scene, { octaves = 4, seed = 1 } = {}) {
     u.sunGlow.value.setRGB(...k.light).multiplyScalar(Math.max(0, Math.min(1, (elev + 6) / 8)));
     const night = Math.max(0, Math.min(1, (-elev - 4) / 10));
     u.night.value = night; u.moonLit.value = sm.lit; u.moonPhase.value = sm.phase;
-    // one key light: the sun while it is up, else the moon if it is
+    // one key light: the sun while it gives any; after that the moon if it is up, else the glow of the whole night
+    // sky from overhead. Night here is day-for-night: dark, blue, and still readable on a phone.
     const moonUp = sm.moon.elev > 0.02;
-    const useMoon = elev < -3 && moonUp;
-    const dir = useMoon ? sm.moon.dir : sm.sun.dir;
-    const strength = useMoon ? 0.16 * sm.lit : k.strength;
-    const colr = useMoon ? [0.55, 0.66, 1.0] : k.light;
+    const dark = elev < -6.5;
+    const useMoon = dark && moonUp;
+    const dir = useMoon ? sm.moon.dir : dark ? NIGHT_DIR : sm.sun.dir;
+    const strength = dark ? (useMoon ? 0.85 + 0.75 * sm.lit : 0.6) * night : k.strength;
+    const colr = dark ? [0.5, 0.62, 1.0] : k.light;
     sunLight.position.copy(dir).multiplyScalar(1000);
     sunLight.color.setRGB(...colr); sunLight.intensity = strength;
     u.lightDir.value.copy(dir); u.lightColor.value.setRGB(...colr).multiplyScalar(strength);
@@ -166,8 +169,8 @@ export function makeSky(scene, { octaves = 4, seed = 1 } = {}) {
     u.cloudLit.value.setRGB(colr[0] * ks * 0.36 + k.horizon[0] * 0.5, colr[1] * ks * 0.36 + k.horizon[1] * 0.5, colr[2] * ks * 0.36 + k.horizon[2] * 0.5);
     u.cloudShade.value.setRGB(k.zenith[0] * 0.55 + k.horizon[0] * 0.5, k.zenith[1] * 0.55 + k.horizon[1] * 0.5, k.zenith[2] * 0.6 + k.horizon[2] * 0.5);
     // sky light from above, sea light from below; at night a floor of starlight so the land keeps its shape
-    hemi.color.setRGB(k.zenith[0] * 2.2 + k.horizon[0] + 0.055 * night, k.zenith[1] * 2.2 + k.horizon[1] + 0.085 * night, k.zenith[2] * 2.2 + k.horizon[2] + 0.15 * night);
-    hemi.groundColor.setRGB(k.horizon[0] * 0.35 + 0.006 * night, k.horizon[1] * 0.42 + 0.035 * night, k.horizon[2] * 0.5 + 0.035 * night);
+    hemi.color.setRGB(k.zenith[0] * 2.2 + k.horizon[0] + 0.15 * night, k.zenith[1] * 2.2 + k.horizon[1] + 0.22 * night, k.zenith[2] * 2.2 + k.horizon[2] + 0.4 * night);
+    hemi.groundColor.setRGB(k.horizon[0] * 0.35 + 0.012 * night, k.horizon[1] * 0.42 + 0.06 * night, k.horizon[2] * 0.5 + 0.07 * night);
     hemi.intensity = 1.1;
     Object.assign(state, { sunElevDeg: elev, moonElevDeg: sm.moon.elev / DEG, phase: sm.phase, lit: sm.lit, hours: sm.hours, day });
     return state;

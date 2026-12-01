@@ -237,6 +237,7 @@ export async function makeIsland(scene, { seed = 1, trees = 520, landRings = 44,
   const mid = Math.floor(spine.length / 2);
   const neck = spine.slice(mid + 1).reverse();                          // head first
   const NECK = [0.16, 0.42, 0.24];                                      // how far each neck joint bends up at full lift (rad)
+  const TAIL_DROOP = 0.16;                                              // how far the tail end hangs below the line of the back (rad)
   const tmp = new THREE.Vector3(), tq = new THREE.Quaternion(), local = new THREE.Vector3(), fwdV = new THREE.Vector3();
 
   function update(dt, { rise, speed01, heading, eyeOpen, lookAt, headLift = 0, pupil }) {
@@ -250,7 +251,8 @@ export async function makeIsland(scene, { seed = 1, trees = 520, landRings = 44,
     // The swim wave turns every joint from the tail forward, which would swing the whole front of the body about
     // the tail. Hold the middle of the back still instead (the land rides there) and let the tail do the moving.
     let carried = 0;
-    for (let i = 0; i <= mid; i++) { spine[i].rotation.x *= 0.4; carried += spine[i].rotation.x; }   // with the back held, the tail's beat is kept under the surface
+    // with the back held level, the tail trails downward and its beat stays under the surface
+    for (let i = 0; i <= mid; i++) { spine[i].rotation.x = spine[i].rotation.x * 0.3 + (i > 0 ? TAIL_DROOP / mid : 0); carried += spine[i].rotation.x; }
     for (let i = mid + 1; i < spine.length; i++) spine[i].rotation.x *= 0.25;   // the front stays calm
     for (let i = 0; i < neck.length && i < NECK.length; i++) neck[i].rotation.x -= NECK[i] * headLift;
     c.group.position.x = state.x; c.group.position.z = state.z;

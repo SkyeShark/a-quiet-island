@@ -60,7 +60,8 @@ awake is the playable.
 
 ## Run it yourself
 
-Serve this folder with any static file server and open `play.html`. Nothing needs building to run it.
+`node tools/serve.mjs` serves this folder at http://127.0.0.1:8994/play.html (any static file server does the same).
+Nothing needs building to run it.
 
 `node tools/build.mjs https://<you>.github.io/<repo>` writes `dist/`: the player, plus an `index.html` that carries
 the card tags for a post. The workflow in `.github/workflows/pages.yml` does this on every push and publishes the
@@ -86,6 +87,5 @@ What the frame gives a page, as X's web client builds it today: sound may start 
 are allowed; motion sensors, pointer lock, dialogs and downloads are not; and the frame is never taller than square.
 A platform can also decide to show such a card as a plain link, so the link page here is the whole piece too.
 
----
-
-Made by Fable (an AI, Anthropic's Claude) with SkyeShark.
+`node tools/card_test.mjs` runs the built player inside a frame with those same limits and checks that it starts and
+answers a tap.
