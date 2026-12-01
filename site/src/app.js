@@ -34,7 +34,7 @@ async function boot() {
   // the trees' pictures are fetched and decoded while the sea and the island load (?forest=full|light|auto)
   const forestQuality = world.params.get('forest') || 'auto';
   const forestModule = want.has('forest') ? import('./forest/index.js').then((m) => { m.prefetchForest({ quality: forestQuality }); return m; }) : null;
-  let ocean = null, island = null, kraken = null;
+  let ocean = null, island = null, kraken = null, post = null;
   if (want.has('ocean')) {
     say('the sea');
     const { makeOcean } = await import('./ocean/index.js');
@@ -63,11 +63,13 @@ async function boot() {
     // the creature file: the lighter copy made from the public one (meshopt geometry, WebP maps) unless the address
     // names another (?creature=<path under the engine's checkout>, e.g. work/bestiary/octopus/octopus.glb)
     const k = await makeKraken(world, { scale: 450, parent: holder, glb: world.params.get('creature') || '../assets/kraken/octopus.glb' });
-    // posed asleep before anything sees it: its first frame in the scene must not be the file's bind pose, or the sea
-    // reads the back settling into its rest as the bottom rising and heaves a wall of water over the turrets
+    // posed asleep before anything sees it: its first frame in the scene must not be the file's bind pose
     for (let i = 0; i < 3; i++) k.update(1 / 60, world.t);
     holder.updateMatrixWorld(true);
-    try { await world.renderer.compileAsync(holder, world.camera, world.scene); } catch (e) { console.warn('kraken: compile ahead failed', e); }
+    // its pipelines built in the background, for the target the frames really draw into and including the arms out
+    // of view now: built on its first frame instead, they held the piece still for about 8 s
+    try { await (post ? post.compile(holder) : world.renderer.compileAsync(holder, world.camera, world.scene)); }
+    catch (e) { console.warn('kraken: compile ahead failed', e); }
     world.scene.add(holder);
     if (island) {
       k.mount.add(island.group); carrier.removeFromParent();
@@ -127,15 +129,13 @@ async function boot() {
   if (world.params.get('post') !== '0') {
     say('the light');
     const { makePost } = await import('./post.js');
-    const post = await makePost(world);
+    post = await makePost(world);
     world.draw = () => post.render();
   }
-  // ?precompile=1 builds the scene's pipelines in parallel before the first frame. Measured 12-01: it does not pay
-  // here (14 s of compiling, then 12 s of first frames, against 15 s without), because the frames draw through the
-  // finishing chain's attachments and need pipelines of their own; kept as a switch for comparing.
-  if (world.params.get('precompile') === '1') {
+  // ?precompile=1: the scene's pipelines built in parallel before the first frame, for the finishing chain's target
+  if (post && world.params.get('precompile') === '1') {
     say('the shaders');
-    try { await world.renderer.compileAsync(world.scene, world.camera); } catch (e) { console.warn('compile ahead failed', e); }
+    try { await post.compile(world.scene); } catch (e) { console.warn('compile ahead failed', e); }
   }
   say('');
   const warm = await world.warmUp();
