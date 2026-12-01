@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#061018">
+<title>A Quiet Island</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #061018; overflow: hidden; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; outline: none; -webkit-tap-highlight-color: transparent; }
+  .words { position: fixed; left: 0; right: 0; pointer-events: none; text-align: center; color: #f3efe6; font-family: Georgia, 'Times New Roman', serif; letter-spacing: 0.08em; text-shadow: 0 1px 10px rgba(0, 10, 20, 0.75); opacity: 0; transition: opacity 0.25s linear; }
+  #title { top: 9%; font-size: min(7.2vw, 34px); font-style: italic; }
+  #hint { bottom: 12%; font-size: min(4.2vw, 19px); }
+  #again { bottom: 12%; font-size: min(4.2vw, 19px); font-style: italic; }
+  #clock { bottom: 4.5%; font-size: min(3.1vw, 13px); letter-spacing: 0.12em; opacity: 0; }
+  #mute { position: fixed; right: 3%; top: 3%; padding: 6px 9px; border: 0; border-radius: 3px; background: rgba(6, 16, 24, 0.35); color: #f3efe6; font: 11px Georgia, serif; letter-spacing: 0.1em; opacity: 0; transition: opacity 0.4s linear; cursor: pointer; }
+  #veil { position: fixed; inset: 0; background: #061018; color: #9db2bd; display: flex; align-items: center; justify-content: center; font: 14px Georgia, serif; letter-spacing: 0.1em; opacity: 1; transition: opacity 0.9s ease; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.webgpu.min.js", "three/webgpu": "./vendor/three.webgpu.min.js", "three/tsl": "./vendor/three.tsl.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+<div id="title" class="words">a quiet island</div>
+<div id="hint" class="words"></div>
+<div id="again" class="words">asleep again</div>
+<div id="clock" class="words"></div>
+<button id="mute" type="button">sound on</button>
+<div id="veil"></div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
