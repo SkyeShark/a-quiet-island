@@ -577,6 +577,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
   //             bend comes near the coil)
   //   place     0 .. 1   how far what stands is put back where it stood across the way
   //   unroll    the share of the coil's length over which what is left of it goes over into the lay's own end
+  //   moving    0 .. 1   how much the point is moving (the coil's hang is then read from where the bend begins)
   //   draw      0 .. 1   how far the arm's end is drawn in fine;  end: as endPoints takes it
   function reachPath(j, pl, o = {}) {
     const st = stand[j], arm = arms[j], aim = o.aim ?? 1;
@@ -653,9 +654,13 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
       // of the stem), by as far as its tip lies either way
       // (the bend at its root turns back what of the stem's lean the coil does not take, and the nod with it where that
       // is away: kept within 2.2 radians in all, short of the half turn at which the coil would point back down the stem)
+      // (how near the bend is to the coil is read from where the bend ends; while the point moves (`moving`, 0 .. 1),
+      // from where it begins, which only the reach's number moves: as the point goes round the stand the bend's turn
+      // grows and the bend takes the stem in a moment, and read from where it ends the coil let go of its hang and its
+      // nod with it, the arch it made opening into a stick)
       let from = Math.max(cf, s0), carry = 1;
-      const near = smooth((cf - s0) / (REACH.hangs / S));
-      if (stemLeft > 1e-6 && full - p.length > 1e-6) {
+      const near = Math.max(smooth((cf - s0) / (REACH.hangs / S)), (o.moving ?? 0) * smooth((cf - L0 - radius) / (REACH.hangs / S)));
+      if (full - p.length > 1e-6 && (stemLeft > 1e-6 || near > 0)) {
         const tipC = sample(st.path, st.path.length, new V3()).sub(sample(st.path, cf, new V3())), toward = tipC.dot(way) / Math.max(1e-9, tipC.length());
         carry = 1 - (o.hang ?? 0) * near;
         const back = (1 - carry) * Math.max(0, leanAt(p.length - L0));
@@ -670,8 +675,8 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
           // less of the coil as the turn came and went, and the coil wound in and out, its end swinging across the
           // way and back)
           const turn = near * (carry * leanAt(p.length - L0) + nod - leanAt(p.length - L0)), lenC = near * REACH.coilBend / S;
-          if (lenC > 1e-6) p.replay(st.path, cf, lenC, { about: { axis: across, angle: (s) => turn * smooth(s / lenC) } });
-          from = cf + lenC;
+          if (lenC > 1e-6) p.replay(st.path, from, lenC, { about: { axis: across, angle: (s) => turn * smooth(s / lenC) } });
+          from += lenC;
         }
       }
       // (what is left of the coil, going over into the lay's own end as the bend runs into it. An end drawn in fine is
@@ -798,7 +803,11 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     const rStart = layCoil, coilLen = Math.max(0, full - p.length);
     // (the coil's shape: the lay's curl going over into the standing coil's, which is the stand's path from sc0 on)
     const k = smooth((g - GATHER.roll[0]) / (GATHER.roll[1] - GATHER.roll[0])), sc0 = Math.max(0, st.path.length - coilLen);
-    const coilShape = (pp) => { if (coilLen > 1e-6) pp.replay(lay.path, rStart, coilLen, { amount: 1 - k, also: { path: st.path, from: sc0, amount: k } }); pp.curl(0.5 * SPARE * arm.length); };
+    // (the whole of the curl the end lay with is drawn on what is left of it, wound tighter, as the arch's end takes some
+    // of it: read from where the curl began for only that much, the end took the open start of the curl, and mixed with
+    // the standing coil's end, which turns back at its tip, it stood up as a thin straight spike)
+    const wound = Math.max(1, (layLength + SPARE * arm.length - rStart) / Math.max(1e-6, coilLen));
+    const coilShape = (pp) => { if (coilLen > 1e-6) pp.replay(lay.path, rStart, coilLen, { amount: 1 - k, tight: wound, also: { path: st.path, from: sc0, amount: k } }); pp.curl(0.5 * SPARE * arm.length); };
     // (drawn from the frame the curl had there as it lay while some of what lay before it is still there, going over
     // into the frame of the arch's own end as that runs out: the end's heading changes as the stretch of lay before
     // the coil runs out, and a coil drawn from it at once would swing with it. It starts exactly where that path ends,

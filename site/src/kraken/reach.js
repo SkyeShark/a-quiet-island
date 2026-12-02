@@ -114,6 +114,7 @@ const DEFAULTS = {
   // the first thing that shows from any side, as an animal's light end answers before its heavy body follows (a lean
   // toward the camera does not move the arm's top in the picture: it comes nearer as it comes lower)
   nod: [1.1, 0.03],
+  moving: 6,                      // (1 / seconds) how quickly an arm going out takes it that its point moves, or has stopped
   ease: 0.07,                     // the share of a reach over which the arm leaves (or regains) its stand's own pose
   commit: 0.45,                   // let go before the reach has come this far and the arm draws back
   dip: 34,                        // metres more of the arm than stand there that are drawn into the sea on the way back
@@ -152,6 +153,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
     open: drawn(), pl: null, lay: null, landed: false, landT: 0, outWas: poses.stand[j].above,
     wind: 1, windV: 0, dabT: 9, dabNext: 0, wan: [0, 0], wanTo: [0, 0], wanX: drawn(), wanZ: drawn(), live: 0, dab: 0, touch: 0,
     snap: mk(j), snapScales: new Float32Array(arm.n), m: 1, mv: 0, mrate: 0, fresh: false,   // a blend from the pose it had
+    moving: drawn(),                                       // how much the point it goes out for is moving (0 .. 1)
     shown: null, shownJ: [],                               // its joints as last shown
     mixA: mk(j), mixB: mk(j), mixC: mk(j), mixD: mk(j), mixE: mk(j), mixF: mk(j), soft: mk(j), softScales: new Float32Array(arm.n),
     ph: [0, 1, 2, 3, 4, 5].map(() => random() * 6.2832),
@@ -272,7 +274,11 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
       du = hi < 0 ? Math.min(most, moved > 1e-5 ? du * Math.min(6, want / moved) : du * 6)
         : lo + (hi - lo) * clamp((want - movedLo) / (movedHi - movedLo), 0.12, 0.88);
     }
+    // (where nothing measurable moved, the step a metre was too small to tell by: it grows as fast as it may. Taken
+    // from a first step that closed a gap between the arm as shown and where the move begins, it was that small, and a
+    // gathering crawled for a second before it moved)
     if (moved > 1e-4) g.rate = du / moved;
+    else if (g.rate > 0 && du >= most - 1e-12) g.rate *= Math.exp(R.quicken * dt);
     g.owed = du >= most - 1e-9 ? 0 : clamp(want - moved, -0.5 * want, 0.5 * want);
     g.u += way * du;
     if (Math.abs(goal - g.u) < 1e-6) g.u = goal;
@@ -284,6 +290,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
     a.u = 0; a.v = 0; a.rate = 0; a.owed = 0; a.g = 0; a.J = null; a.key = NaN; a.laidJ = null;
     a.landed = false; a.landT = 0;
     a.open.set(0); a.wind = 1; a.windV = 0; a.dabT = 9; a.wan = [0, 0]; a.wanTo = [0, 0]; a.wanX.set(0); a.wanZ.set(0);
+    a.moving.set(0);
     a.seaNew = true;
     lead(a, 0);
     if (from) keep(a, from);
@@ -380,7 +387,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
       const run = clamp((u - R.leave) / (1 - R.leave), 0, 1);
       made = poses.reachPath(j, pl, { aim, bend: (all + 2) * run, out, draw: ramp(u, R.draw[0], R.draw[1]), end,
         lean: (f) => leanAt(u - R.climb * f), droop: R.droop, hang: R.hang[0] * (1 - ramp(u, R.hang[1], R.hang[2])),
-        nod: R.nod[0] * smooth(u / R.nod[1]), place: R.place, unroll: R.unroll });
+        nod: R.nod[0] * smooth(u / R.nod[1]), place: R.place, unroll: R.unroll, moving: a.moving.x });
     }
     // (a path drawn with nothing turned yet is the stand to within a metre at the arm's top: the first of the way it
     // is settled out of the stand itself, so that not even that shows)
@@ -425,6 +432,8 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
       // the two together keep to the speed asked
       let usedEnd = a.end, usedTr = a.tr;
       const keyOf = (q) => q.T.x + 3 * q.T.z + 7 * (q.pts[0].x + q.pts[0].z) + 13 * end.open + 0.1 * goalU;
+      // (whether the point moves, followed as a weight on a spring, so that what it changes comes in and goes by degrees)
+      a.moving.to(a.J && keyOf(pl) !== a.key ? 1 : 0, R.moving, dt);
       if (keyOf(pl) !== a.key || !a.J) {
         let J0 = jointsOf(arm, drawOut(a, a.u, pl, end, a.mixC).pose);
         // (no faster than the move itself is going, or a third of a laid arm's speed where it has hardly begun)

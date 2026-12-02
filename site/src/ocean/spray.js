@@ -25,11 +25,12 @@
 //       the sea closing over a stretch a..b that has gone under: water thrown low from a front `at` metres from the
 //       stretch (either side of a long one, all round a short one) and carried in at `inward` m/s; with `at` 0 it
 //       boils up over the stretch itself, within `spread` metres of it
-//   { kind: 'plough', a: [x, z], b: [x, z], half, up, bow: [x, z], rate }
+//   { kind: 'plough', a: [x, z], b: [x, z], half, up, bow: [x, z], speed, rate }
 //       flesh lying along the water from a to b and moving through it: water thrown up (at up to `up` m/s) and
 //       outward off its waterline, `half` metres either side of the line, three times in four on the side `bow` (a
-//       level unit vector across the line; [0, 0]: either side alike). Drops and mist only: it is seen against the
-//       flesh it leaves
+//       level unit vector across the line; [0, 0]: either side alike). On that side it is born on the mound the flank
+//       pushes, against the skin, and carried on with the flesh (`speed` m/s across its line), and its drops may be
+//       drawn close to the skin they climb. Strands, drops and a little mist, no masses: it is seen against the flesh
 //   { kind: 'slap', a: [x, z], b: [x, z], n: [x, z], up, rate }
 //       a crest running up the weather flank of flesh lying in the sea, along its waterline a..b (n: level, out from the
 //       flank): white water climbing the flank at up to `up` m/s and falling back off it. It is drawn nearer the skin
@@ -64,9 +65,10 @@ const KINDS = { pour: 0, ring: 1, foot: 2, shed: 3, boil: 4, fling: 5, plough: 6
 // (where a curtain lands the water is beaten white on the sea itself, the local layer's foam: what is thrown up there is
 // mostly drops and a low mist; a mass thrown up out of it read as a ball of cotton held over the water)
 // (a slap is a sheet of water climbing a flank and tearing: strands and drops, little mist, no masses: a mass thrown
-// up beside the flesh stood on the water as a round white puff)
-const MIST = [1, 0.14, 0.46, 0.3, 0.14, 0.35, 0.3, 0.06], STRANDS = [0, 0.16, 0.12, 0.08, 0.16, 0, 0.1, 0.44], DROPS = [0, 0.32, 0.32, 0.5, 0.32, 0.65, 0.6, 0.5];
-// (a particle's kind word holds this flag when it may be drawn close to flesh: a slap's water climbing the skin)
+// up beside the flesh stood on the water as a round white puff; so is the plough's bow, torn off the mound's crest)
+const MIST = [1, 0.14, 0.46, 0.3, 0.14, 0.35, 0.15, 0.06], STRANDS = [0, 0.16, 0.12, 0.08, 0.16, 0, 0.3, 0.44], DROPS = [0, 0.32, 0.32, 0.5, 0.32, 0.65, 0.55, 0.5];
+// (a particle's kind word holds this flag when it may be drawn close to flesh: a slap's water climbing the skin, and
+// the plough's drops off the mound its bow pushes; its strands drawn there read as flakes stuck to the skin)
 const HUGS = 64;
 const G = 9.81;
 
@@ -149,7 +151,7 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
         // the particle's kind
         const mists = byKind(kind, MIST), strands = mists.add(byKind(kind, STRANDS)), drops = strands.add(byKind(kind, DROPS));
         const cls = select(r1.z.lessThan(mists), float(2), select(r1.z.lessThan(strands), float(1), select(r1.z.lessThan(drops), float(3), float(0)))).toVar();
-        const made = float(0).toVar();
+        const made = float(0).toVar(), bowSide = float(0).toVar();
         If(kind.lessThan(0.5), () => {
           // POUR: the mist a curtain sheds as it breaks up, born in the air under the stretch a..b where its water
           // has fallen for a second or so (off the flank or the underside, carried a little by the flesh's motion),
@@ -244,10 +246,15 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
           const ahead = select(dot(across, bow).lessThan(0), float(-1), float(1));
           const side = select(length(bow).lessThan(0.5), select(r2.z.lessThan(0.5), float(1), float(-1)), select(r2.z.lessThan(0.75), ahead, ahead.negate())).toVar();
           const out = across.mul(side).toVar();
-          const at = mix(a, b, r2.x).add(out.mul(E0.w.add(0.3).add(r2.y.mul(0.9)))).toVar();
+          // (on the side it moves toward, born on the bow's mound against the skin and carried on with the flank, so the
+          // spray stands over the mound as the flesh pushes it along; behind, off its waterline and left there)
+          const front = side.equal(ahead).and(length(bow).greaterThan(0.5)).toVar();
+          const at = mix(a, b, r2.x).add(out.mul(E0.w.add(select(front, float(0.1), float(0.3))).add(r2.y.mul(select(front, float(1.4), float(0.9)))))).toVar();
           P.xyz.assign(vec3(at.x, seaAt(at).add(0.2), at.y));
           const up = E1.w.mul(r2.w.mul(0.7).add(0.3));
-          V.xyz.assign(vec3(out.x.mul(up).mul(r1.w.mul(0.5).add(0.45)), up, out.y.mul(up).mul(r1.w.mul(0.5).add(0.45))));
+          const carry = select(front, E2.y.mul(r1.w.mul(0.3).add(0.6)), float(0));
+          V.xyz.assign(vec3(out.x.mul(up.mul(r1.w.mul(0.5).add(0.45)).add(carry)), up, out.y.mul(up.mul(r1.w.mul(0.5).add(0.45)).add(carry))));
+          bowSide.assign(select(front, float(1), float(0)));
           made.assign(1);
         }).ElseIf(kind.greaterThan(4.5), () => {
           // FLING: off flesh that moves fast: from anywhere round the stretch a..b, with most of its motion and a
@@ -288,7 +295,7 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
           const life = select(cls.greaterThan(1.5).and(cls.lessThan(2.5)), r1.w.mul(2.6).add(2.6), r1.w.mul(1.4).add(1.3)).mul(E3.y);
           P.w.assign(life);
           born.element(id).assign(life);
-          V.w.assign(cls.add(E3.x.mul(4)).add(select(kind.greaterThan(6.5), float(HUGS), float(0))));
+          V.w.assign(cls.add(E3.x.mul(4)).add(select(kind.greaterThan(6.5).or(bowSide.greaterThan(0.5).and(cls.greaterThan(2.5))), float(HUGS), float(0))));
         });
       });
     });
@@ -444,7 +451,7 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
         } else if (k === 3) {
           data[i].set(e.x0, 0, e.z0, 0); data[i + 1].set(e.x1, 0, e.z1, 0); data[i + 2].set(0, e.rise ?? 0, 0, 3);
         } else if (k === 6) {
-          data[i].set(e.a[0], 0, e.a[1], e.half ?? 1); data[i + 1].set(e.b[0], 0, e.b[1], e.up ?? 3); data[i + 2].set(e.bow?.[0] ?? 0, 0, e.bow?.[1] ?? 0, 6);
+          data[i].set(e.a[0], 0, e.a[1], e.half ?? 1); data[i + 1].set(e.b[0], 0, e.b[1], e.up ?? 3); data[i + 2].set(e.bow?.[0] ?? 0, e.speed ?? 0, e.bow?.[1] ?? 0, 6);
         } else if (k === 7) {
           data[i].set(e.a[0], 0, e.a[1], 0); data[i + 1].set(e.b[0], 0, e.b[1], e.up ?? 3); data[i + 2].set(e.n?.[0] ?? 0, 0, e.n?.[1] ?? 0, 7);
         } else {

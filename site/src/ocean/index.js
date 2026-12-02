@@ -52,7 +52,7 @@ import { THREE } from '../world.js';
 import { parameterBlock, bandMoments, strongestWaves, omega, psi, gauss, loopOmega, LOOP_SECONDS } from './spectrum.js';
 import { makeCascades, makeReader, readPatch } from './cascades.js';
 import { makeSurface, latticeAt } from './surface.js';
-import { makeBed } from './bed.js';
+import { makeBed, meshHeights } from './bed.js';
 import { makeLocal, MAX_BODIES } from './local.js';
 import { makeVeil } from './veil.js';
 import { makeSpray } from './spray.js';
@@ -62,12 +62,12 @@ import { makeFlesh } from './flesh.js';
 
 // A tier: the patch size N, how many waves the shortest (nHi) and longest (nLo, one entry per band) wavelength of a
 // band fit across its patch, the mesh (quads across a ring, rings, the innermost quad in metres), texture filtering,
-// the depth layer's texels across its window, the local layer's cells across and their size (metres), the spray's
-// pieces, the curtains' stations along an arm's flank and their rows, the most capsules the animal's flesh is
-// handed to the sea as.
+// the depth layer's texels across its window, the grid the animal's skin is read on for it (metres), the local
+// layer's cells across and their size (metres), the spray's pieces, the curtains' stations along an arm's flank and
+// their rows, the most capsules the animal's flesh is handed to the sea as.
 export const TIERS = {
-  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48], flesh: 64 },
-  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, local: 256, localCell: 3, spray: 8192, sheet: [42, 32], flesh: 36 },
+  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, skin: 0.5, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48], flesh: 64 },
+  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, skin: 0.5, local: 256, localCell: 3, spray: 8192, sheet: [42, 32], flesh: 36 },
 };
 // the sea's pictures of real white water (assets/ocean/): falls.webp tiles (r a waterfall's streaks, g a bursting
 // wave's dense spray, b its drops and strands), pieces.webp holds 48 pieces of that burst (16 a channel)
@@ -232,6 +232,38 @@ export async function makeOcean(world, options = {}) {
   const surface = makeSurface(world, { N, cascades: cas.cascades, U, opts: { ...tier, debug: look, cloudShadows: opts.cloudShadows }, layers: { bed, local, ripples }, burst: falls });
   world.scene.add(surface.group);
   Object.assign(U, { cellSize: surface.cellSize, lightDir: surface.lightDir, lightColor: surface.lightColor, skyIrradiance: surface.skyIrradiance });
+  // The mesh where the eye looks closely. Round the camera the rings' quads are about a hundredth of their distance,
+  // a few pixels at the shots' own lenses; through a lens narrowed to a sixth (the viewer's zoom) they were sixty to a
+  // hundred and fifty pixels, and the water met the flesh and stood against the sky in straight facets that long.
+  // So as the lens narrows past every shot's own (16 degrees down to 8), the rings' middle moves from the camera to
+  // where the middle of the view meets the water, and their finest quad is the power of two of the tier's that
+  // stands about ten pixels wide there (never coarser than the rings round the camera give the nearest water in
+  // view): the same count of vertices, quads of about the shots' own size on the screen where the eye is, coarser
+  // toward the frame's edges, as round the camera. Uniforms only: nothing is built. `follow.on` false keeps the rings
+  // round the camera.
+  const follow = { on: opts.follow ?? true, cell: tier.cell, offset: new THREE.Vector2(), at: -1 };
+  const ahead = new THREE.Vector3(), low = new THREE.Vector3(), drawn = new THREE.Vector2();
+  const aimMesh = (frame) => {
+    if (frame?.frameId === follow.at) return;
+    follow.at = frame?.frameId ?? -1;
+    const cam = world.camera;
+    follow.cell = tier.cell; follow.offset.set(0, 0);
+    if (!follow.on || !cam?.isPerspectiveCamera) return;
+    const k = Math.min(1, Math.max(0, (16 - cam.fov) / 8)), w = k * k * (3 - 2 * k);
+    cam.getWorldDirection(ahead);
+    if (!(w > 0) || ahead.y > -0.01 || cam.position.y < 0.5) return;
+    const h = cam.position.y, t = Math.min(-h / ahead.y, 3000);
+    follow.offset.set(ahead.x * t * w, ahead.z * t * w);
+    // (the nearest water in view: where the ray through the bottom of the frame meets it)
+    low.set(0, -1, 0.5).unproject(cam).sub(cam.position).normalize();
+    const near = low.y < -1e-3 ? Math.min(-h / low.y, t) : t;
+    const fromMiddle = Math.hypot(low.x * near - follow.offset.x, low.z * near - follow.offset.y);
+    const across = 2 * t * Math.tan((cam.fov * Math.PI) / 360) / Math.max(1, renderer.getDrawingBufferSize(drawn).y);
+    const want = Math.min(10 * across, Math.max(tier.cell, fromMiddle / 128));
+    follow.cell = tier.cell * 2 ** Math.min(3, Math.max(-1, Math.round(Math.log2(want / tier.cell))));
+  };
+  U.meshOffset.onRenderUpdate((frame, self) => { aimMesh(frame); self.value.copy(follow.offset); });
+  surface.cellSize.onRenderUpdate((frame) => { aimMesh(frame); return follow.cell; });
   const veil = makeVeil(world, { bed, U, size: tier.bed / 2, froth: surface.froth });
   surface.group.add(veil.mesh);
   // white water in the air: the curtains that fall from the arms and the spray thrown off everything, both cut from
@@ -325,6 +357,7 @@ export async function makeOcean(world, options = {}) {
   };
 
   // ---- the layers' sources ----------------------------------------------------------------------------------------------
+  const depthInfo = {};                                     // (what the depth layer was made from: for checks)
   // the island's ground, sampled over the square its heightfield covers (island.meta: x0, z0, side; or x_min, z_min,
   // size_m), in the island group's frame
   const islandBed = (island) => {
@@ -333,8 +366,31 @@ export async function makeOcean(world, options = {}) {
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) heights[j * n + i] = island.heightAt(x0 + (i + 0.5) * cell, z0 + (j + 0.5) * cell);
     return { heights, nx: n, nz: n, x0, z0, cell, object: island.group, kind: 0 };
   };
+  // The animal's head and mantle up close, for the depth layer: read from its own skin (the triangles its head and
+  // mantle joints hold most, as the kraken's measure.js reads its back), in the world at rest, on a half-metre grid,
+  // with the underside of the flesh over each node as well as its top, so that the water under where the head bulges
+  // out over the sea is open water and the head meets the water along a smooth line (the kraken's own grid of its back
+  // is two metres, its top alone: drawn at six times zoom its outline was a row of two-metre rectangles)
+  const skinBack = (kraken, cell) => {
+    let skin = null;
+    kraken.oct?.group?.traverse?.((o) => { if (!skin && o.isSkinnedMesh && /head/.test(o.material?.name ?? '')) skin = o; });
+    const S = kraken.frame?.scale, off = kraken.frame?.offset;
+    const geo = skin?.geometry, p = geo?.attributes.position, si = geo?.attributes.skinIndex, sw = geo?.attributes.skinWeight;
+    if (!geo?.index || !p || !si || !sw || !S || !off) return null;
+    const held = skin.skeleton.bones.map((b) => /^mantle_/.test(b.name) || b.name === 'head');
+    const n = p.count, pos = new Float32Array(n * 3), dome = new Uint8Array(n), v = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(p, i).multiplyScalar(S).add(off);
+      pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
+      let c = 0, w = sw.getX(i);
+      for (let q = 1; q < 4; q++) if (sw.getComponent(i, q) > w) { w = sw.getComponent(i, q); c = q; }
+      dome[i] = held[si.getComponent(i, c)] ? 1 : 0;
+    }
+    return meshHeights(pos, geo.index.array, { cell, keep: (a, b, c) => dome[a] || dome[b] || dome[c] });
+  };
   // the animal's head and mantle: heights on a grid of nodes in the mount's frame (the world's at rest), handed over
-  // again while the head rises on its own joints (kraken.backNow)
+  // again while the head rises on its own joints (kraken.backNow); the GPU reads the fine grid of its skin instead,
+  // with what those heights gain on their rest (the rise) added
   const backBed = (kraken) => {
     const b = kraken.measures.back;
     let head = null;
@@ -345,8 +401,13 @@ export async function makeOcean(world, options = {}) {
       kraken.backNow(out);
       return true;
     } : null;
+    const made = performance.now();
+    let fine = null;
+    try { fine = skinBack(kraken, tier.skin); } catch (e) { console.warn('ocean: the animal\'s skin could not be read for the depth layer', e); }
+    depthInfo.skin = fine ? { nx: fine.nx, nz: fine.nz, cell: fine.cell, ms: Math.round(performance.now() - made) } : null;
     return {
-      heights: new Float32Array(b.heights), nx: b.nx, nz: b.nz, x0: b.x0 - b.cell / 2, z0: b.z0 - b.cell / 2, cell: b.cell, object: kraken.mount, kind: 1, refresh,
+      heights: new Float32Array(b.heights), base: new Float32Array(b.heights), fine,
+      nx: b.nx, nz: b.nz, x0: b.x0 - b.cell / 2, z0: b.z0 - b.cell / 2, cell: b.cell, object: kraken.mount, kind: 1, refresh,
       headNow: () => kraken.motion?.head ?? 0,                   // the head's own rise (metres), for the water it sheds
     };
   };
@@ -381,7 +442,7 @@ export async function makeOcean(world, options = {}) {
   // drips make on the sea; they stop when it has drained, about eight seconds out)
   // (slap: pieces of spray a second a stretch seven metres long throws up its weather flank when a crest runs up it;
   // lifted: seconds flesh must have lain in the sea for the sea to close over where it lay when it lifts out)
-  const WET = { soak: 1.0, drain: 1.4, dry: 0.12, pour: 6, fling: 70, foot: 34, ring: 110, plough: 18, slap: 60, out: 0.25, under: -0.25, together: 0.6, run: 2.5, drips: 5, lifted: 0.8 };
+  const WET = { soak: 1.0, drain: 1.4, dry: 0.12, pour: 6, fling: 70, foot: 34, ring: 110, plough: 30, slap: 60, out: 0.25, under: -0.25, together: 0.6, run: 2.5, drips: 5, lifted: 0.8 };
   // The sea closing over a stretch of flesh (from a to b on the surface, `radius` thick, going down at `down` m/s)
   // that has just gone under. Water falls into the hollow from all round in about the time a body falls its radius,
   // so a thick arm's base closes slowly and heavily and its tip with a plop. The local layer makes the hollow, the
@@ -577,11 +638,13 @@ export async function makeOcean(world, options = {}) {
             // (how far either side of its middle line the water meets it: half the chord the sea's level cuts)
             const r = 0.5 * (S.radius[k] + S.radius[k + 1]), y = 0.5 * (pts[k * 3 + 1] + pts[k * 3 + 4]);
             const half = Math.sqrt(Math.max(r * r - y * y, 0.25 * r * r));
-            // (the side it moves toward: across its line, level; none when it only comes down)
+            // (the side it moves toward: across its line, level; none when it only comes down. The water it meets is
+            // thrown up about as fast as the flesh meets it: off the bow's mound, as high as its speed asks, carried on
+            // with the flank)
             const bow = sweep > 3 && long > 1e-3 ? [Math.sign(cross) * hz / long, -Math.sign(cross) * hx / long] : [0, 0];
             emit.push({
-              kind: 'plough', a: [pts[k * 3], pts[k * 3 + 2]], b: [pts[k * 3 + 3], pts[k * 3 + 5]], half, bow,
-              up: Math.min(5, 1.2 + 0.12 * sweep + 0.3 * down), rate: WET.plough * (long / 7) * Math.min(1, dip * 4) * go,
+              kind: 'plough', a: [pts[k * 3], pts[k * 3 + 2]], b: [pts[k * 3 + 3], pts[k * 3 + 5]], half, bow, speed: sweep,
+              up: Math.min(11, 1.0 + 0.85 * sweep + 0.3 * down), rate: WET.plough * (long / 7) * Math.min(1, dip * 4) * go,
             });
           }
           // a crest of the wind sea running up its weather flank (thrown back off it, it stands higher there: local.js)
@@ -948,13 +1011,14 @@ export async function makeOcean(world, options = {}) {
     readBand: (i, which = 'disp') => readPatch(renderer, cas.cascades[i][which]),
     readLocal: () => readPatch(renderer, local.texture),          // (dx, height, dz, foam) over the local window
     readBed: (which = 'height') => readPatch(renderer, which === 'spill' ? bed.spillTexture : bed.texture),
+    depth: () => ({ ...depthInfo, origin: [bed.origin.value.x, bed.origin.value.y], span: bed.span.value, size: bed.size }),
     emitters: () => emitters.map((e) => ({ kind: e.kind, rate: Math.round(e.rate), y: e.a ? [Math.round(e.a[1] * 10) / 10, Math.round(e.b[1] * 10) / 10] : undefined })),
     strongest: (i, count = 1) => strongestWaves(P, { N, ...bands[i] }, count),
   };
 
   const api = {
     group: surface.group, update, heightAt, check, describe, debug,
-    uniforms: U, tiers: TIERS, tier: tierName, bands, state,
+    uniforms: U, tiers: TIERS, tier: tierName, bands, state, follow,
     triangles: surface.triangles,
     layers: { bed, local, veil, spray, sheets, ripples, flesh },
     setDepth(spec) {

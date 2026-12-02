@@ -122,6 +122,33 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     return localNode.sample(uv).level(level).mul(sat(rim.div(40)));
   };
 
+  // The water's depth over the bed (a texel of the depth layer: height, kind) at the sea's rest level, or under a point
+  // of its surface at `level`. Rock is a shore: the waves die against it as the water over it shoals. So is the
+  // animal's skin where it slopes gently (the head's reef awash asleep, the top of its dome as it breaks the surface).
+  // But where the skin is steep (`steep`, 0..1, how steep the bed is about this point) it is a wall the sea meets: the
+  // water beside it is open sea, and where the layer's texels call it dry the water is hidden in its flesh (or is open
+  // water under a bulge, a texel's step from it). So nothing of a shore is drawn in the texels' steps beside a steep
+  // flank at any zoom (a wave held flat and whitened over them stood beside the flank as blocks of water a metre
+  // wide); its waterline is where the flesh and the water meet.
+  // (only within a few metres of the water's level: deeper down the bed does not touch the waves, and the skirt the
+  // skin's grid falls away by ends 8 m out in a cliff that is steep but deep under the water)
+  const waterOver = (s, level, steep) => max(level.sub(s.x), 0).add(sat(s.y).mul(steep).mul(smoothstep(3, 1.5, abs(s.x.sub(level)))).mul(60));
+  // how steep the bed is about a point (0 gentle, under a slope of about 0.9; 1 steep, over about 1.8): three texels
+  // of the depth layer half a metre apart, read where it is needed (the vertices, the wave field, the shading). (Not
+  // read once a vertex and handed on as a varying: built that way, the varying carried garbage, and the water near
+  // the animal showed bright dots of pure colour.)
+  const bedNode = bed ? texture(bed.texture) : null;
+  const bedHeight = (xz) => {
+    const uv = xz.sub(bed.origin).div(bed.span);
+    const inside = uv.x.greaterThan(0).and(uv.x.lessThan(1)).and(uv.y.greaterThan(0)).and(uv.y.lessThan(1));
+    return select(inside, bedNode.sample(uv).level(0).x, float(-100));
+  };
+  const steepAt = (xz) => {
+    const e = 0.5, h0 = bedHeight(xz);
+    const g = length(vec2(bedHeight(xz.add(vec2(e, 0))).sub(h0), bedHeight(xz.add(vec2(0, e))).sub(h0))).div(e);
+    return smoothstep(0.9, 1.8, g);
+  };
+
   // ---- vertex stage: the rings ------------------------------------------------------------------------------------------
   const H = opts.ringQuads / 2, HOLE = H / 2 - 1;
   const cellSize = uniform(opts.cell);                                  // metres per quad of the innermost patch
@@ -138,11 +165,12 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const odd = g.sub(floor(g.mul(0.5)).mul(2));
     const rest = flat.sub(odd.mul(d).mul(morph));                         // the vertex on the still sea
     const spacing = d.mul(morph.add(1));
+    const steep = bed ? steepAt(rest) : float(0);
     const position = Fn(() => {
       const at = vec2(rest).toVar(), gap = float(spacing).toVar();
       const move = vec3(0).toVar();
       // the water's depth here, over the bed (the depth layer): waves feel it and die against the shore
-      const depth = (bed ? bed.heightNode(at).negate() : float(1e3)).toVar();
+      const depth = (bed ? waterOver(bed.sample(at), float(0), steep) : float(1e3)).toVar();
       for (const c of cascades) {
         const lat = latticeNodes(at, c.band);
         const uv = at.div(c.band.L).toVar();
@@ -156,8 +184,13 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
       }
       // the local layer: what the bodies in the sea do to it, band-limited as the patches are to what this spacing can
       // carry (its mips): a heap a few metres across drawn on quads metres apart was a faceted point (the finer detail
-      // is in the shading, which reads the layer's own slope)
-      if (local) move.addAssign(localAt(at, max(log2(gap.div(local.cell)), 0)).xyz);
+      // is in the shading, which reads the layer's own slope). Its sway never finer than two of its cells: drawn on
+      // the fine quads of a zoomed view, the sway of a heave metres high at its own cells folded the water into spikes
+      if (local) {
+        const lod = max(log2(gap.div(local.cell)), 0).toVar();
+        const sway = localAt(at, max(lod, 1)), heave = localAt(at, lod);
+        move.addAssign(vec3(sway.x, heave.y, sway.z));
+      }
       // the rings of a touch (they die away over the shallows, as the sea's own waves do)
       if (ripples) move.y.addAssign(ripples.at(at).x.mul(sat(depth.div(1.5))));
       return vec3(at.x.add(move.x), move.y, at.y.add(move.z));
@@ -226,7 +259,7 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const rest = v.rest;
     const gx = dFdx(rest).toVar(), gy = dFdy(rest).toVar();
     const slope = vec2(0).toVar(), variance = float(U.subVariance).toVar(), held = float(0).toVar();
-    const depth = (bed ? bed.heightNode(rest).negate() : float(1e3)).toVar();
+    const depth = (bed ? waterOver(bed.sample(rest), float(0), steepAt(rest)) : float(1e3)).toVar();
     // the rings of a touch (they die away over the shallows, as the sea's own waves do): their slope exactly, at this
     // pixel, and how far they have laid the small waves down here (the waves under three metres and the ripples
     // below the patches are drawn that much smaller)
@@ -322,7 +355,7 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     // ---- churned water: the foam the shore, the bodies in the sea and the falling spray make. Read before the
     // facets, because churned water is rough and boils in lumps a metre or two across.
     const under = bed ? bed.sample(P.xz).toVar() : null;
-    const water = bed ? max(P.y.sub(under.x), 0).toVar() : null;
+    const water = bed ? waterOver(under, P.y, steepAt(P.xz)).toVar() : null;
     const churned = float(0).toVar();
     // where this point of the surface is in the water's own coordinates, for what floats on it: `rest` already rides
     // the waves' sway; along a shore the water also runs up the rock and back (below)
@@ -342,6 +375,11 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
       const strength = max(max(sat(spilled.mul(3.2).sub(0.25)).mul(0.8), churn), edge.mul(edge).mul(under.z.mul(0.6).add(0.38)));
       churned.assign(sat(strength.mul(exposed).mul(U.shoreFoam)));
       if (opts.debug === 'shore') return vec4(spilled, churn, under.z, 1);
+      // (the depth layer itself: r where its ground stands at or over this point of the surface, g the water over it
+      // shallower than three metres, b skin rather than rock)
+      if (opts.debug === 'bed') return vec4(sat(under.x.sub(P.y).add(0.5)), sat(water.div(3)).oneMinus(), under.y, 1);
+      // (how steep the bed is: r as handed from the vertices, g as read here)
+      if (opts.debug === 'steep') return vec4(sat(steepAt(rest)), sat(steepAt(P.xz)), 0, 1);
       // Over a sloping bed a point of the surface stands further up the shore while the sea's level there is high and
       // further down while it is low, by the level over the slope: so foam is carried in by each surge and drawn back
       // by its backwash, instead of a pattern sliding one way. (Within a few metres of water; the slope is the depth
@@ -506,11 +544,8 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     // colour lost over its own length of water (red first), so the water over the rock turns olive and brown and over
     // the animal's back takes its red-brown.
     if (bed) {
-      // (where the animal's back stands ABOVE the water at a pixel of sea, it is not a bottom under the water but an
-      // overhang: the depth layer holds the head as its highest surface over each node of a 2 m grid, so where the head
-      // bulges out over the water, open water beside it took the tint of skin at no depth, in the grid's steps)
-      const overhang = smoothstep(0.2, 1, under.x.sub(P.y)).mul(under.y);
-      const Tw = exp(vec3(mix(water, float(20), overhang)).mul(-2).div(U.shallowReach)).toVar();
+      // (where the animal's skin stands above the water at a pixel of sea, `water` reads it as open sea: no tint)
+      const Tw = exp(vec3(min(water, float(20))).mul(-2).div(U.shallowReach)).toVar();
       const bottom = mix(vec3(U.rockColor), vec3(U.skinColor), under.y);
       body = mix(body, bottom.mul(down).div(Math.PI), Tw);
     }
