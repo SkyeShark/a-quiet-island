@@ -96,7 +96,7 @@ export function bandDamping(band, depth) {
   return { side, up: band.shortest > 20 ? float(1) : side };
 }
 
-export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
+export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = null }) {
   const {
     Fn, texture, uniform, varying, instanceIndex, positionGeometry, positionWorld, cameraPosition, cameraViewMatrix,
     float, int, vec2, vec3, vec4, floor, abs, max, min, exp, exp2, log, log2, sqrt, pow, sin, cos, dot, mix, select, clamp, smoothstep, step,
@@ -105,7 +105,7 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
   const fCell = (...a) => (cellFn ??= THREE.wgslFn(WGSL_CELL))(...a);
   const sat = (x) => clamp(x, 0, 1);
   const skySystem = world.sky?._internals?.sky ?? null;                   // the engine's sky, for its colours and its cloud shadows
-  const { bed = null, local = null } = layers;
+  const { bed = null, local = null, ripples = null } = layers;
   // the local layer at a world point: (dx, height, dz, foam), faded out toward its window's rim
   const localNode = local ? texture(local.texture) : null;
   const localAt = (xz, level = 0) => {
@@ -148,6 +148,8 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
       }
       // the local layer: what the bodies in the sea do to it
       if (local) move.addAssign(localAt(at).xyz);
+      // the rings of a touch (they die away over the shallows, as the sea's own waves do)
+      if (ripples) move.y.addAssign(ripples.at(at).x.mul(sat(depth.div(1.5))));
       return vec3(at.x.add(move.x), move.y, at.y.add(move.z));
     })();
     // how much of the sun the clouds let through to this spot of sea: the sky's own shadow function, per vertex
@@ -186,6 +188,9 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
   const froth = frothTexture();
   froth.anisotropy = opts.anisotropy ?? 4;
   const frothMap = texture(froth);
+  // a photograph of a wave bursting (assets/ocean/falls.webp: g its dense spray, b its single drops): the finest
+  // grain of white water seen close
+  const burstMap = burst ? texture(burst) : null;
 
   // what the sky dome draws along a ray (its gradient and the sun's glow; no disc, stars or clouds); `near` false
   // leaves out the sun's disc and its near glow
@@ -212,6 +217,12 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
     const gx = dFdx(rest).toVar(), gy = dFdy(rest).toVar();
     const slope = vec2(0).toVar(), variance = float(U.subVariance).toVar(), held = float(0).toVar();
     const depth = (bed ? bed.heightNode(rest).negate() : float(1e3)).toVar();
+    // the rings of a touch (they die away over the shallows, as the sea's own waves do): their slope exactly, at this
+    // pixel, and how far they have laid the small waves down here (the waves under three metres and the ripples
+    // below the patches are drawn that much smaller)
+    const rings = ripples ? ripples.at(rest).mul(sat(depth.div(1.5))).toVar() : null;
+    const ruffle = rings ? rings.w.oneMinus().toVar() : null;
+    if (rings) variance.mulAssign(ruffle.mul(ruffle));
     for (const c of cascades) {
       const lat = latticeNodes(rest, c.band);
       const uv = rest.div(c.band.L).toVar(), ux = gx.div(c.band.L).toVar(), uy = gy.div(c.band.L).toVar();
@@ -220,7 +231,8 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
       const b = t.sample(uv.add(lat.o2)).grad(ux, uy).toVar();
       const e = t.sample(uv.add(lat.o3)).grad(ux, uy).toVar();
       const w = lat.w;
-      const damp = bandDamping(c.band, depth).side;
+      const side = bandDamping(c.band, depth).side;
+      const damp = rings && c.band.longest < 3.5 ? side.mul(ruffle) : side;
       slope.addAssign(a.xy.mul(w.x).add(b.xy.mul(w.y)).add(e.xy.mul(w.z)).mul(sqrt(lat.norm2)).mul(damp));
       const lost = max(a.z.sub(dot(a.xy, a.xy)), 0).mul(w.x.mul(w.x))
         .add(max(b.z.sub(dot(b.xy, b.xy)), 0).mul(w.y.mul(w.y)))
@@ -235,6 +247,7 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
       const sz = localAt(rest.add(vec2(0, h))).y.sub(localAt(rest.sub(vec2(0, h))).y);
       slope.addAssign(vec2(sx, sz).div(2 * h));
     }
+    if (rings) slope.addAssign(rings.yz);
     return vec4(slope, variance, held);
   })();
 
@@ -305,7 +318,11 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
     // how deep into a mass a point is (0 at its rim); a mass's rim frays into lace for a little way out (the rafts
     // of bubbles it hangs together in), holes open in it where it is thin, and it closes where it is deep
     const deep = sat(inside.div(0.2)).toVar();
-    const stuff = deep.mul(0.8).add(rafts.sub(0.6).mul(deep.mul(0.5).oneMinus())).add(lobes.sub(0.31).mul(0.45)).mul(smoothstep(-0.07, 0, inside));
+    // (the finest grain is real: the burst's dense spray and its single drops, four metres a tile, about their own
+    // means, so that far off, where the picture's levels average out, nothing changes)
+    const real = burstMap ? burstMap.sample(afloat.div(4.3).add(0.19)).toVar() : null;
+    const clumps = real ? real.g.sub(0.42) : float(0);
+    const stuff = deep.mul(0.8).add(rafts.sub(0.6).mul(deep.mul(0.5).oneMinus())).add(lobes.sub(0.31).mul(0.45)).add(clumps.mul(0.2)).mul(smoothstep(-0.07, 0, inside));
     const masses = smoothstep(0.04, 0.2, stuff).toVar();
     // Between the masses the foam that is left lies in a web: soft walls of bubbles round dark holes half a metre to
     // a metre and a half across (the lace at the two larger sizes): a close web beside a mass and where the churn is
@@ -469,8 +486,9 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {} }) {
     const animal = vec3(U.glowColor).mul(glowNear.mul(U.glowScatter).mul(12)).toVar();
     const capsLit = vec3(U.foamColor).mul(lace.mul(0.5).add(0.5)).mul(key.mul(nl.mul(0.75).add(0.25)).add(fill).add(animal)).div(Math.PI);
     // (a mass of foam is grains: the pits between its coarsest grains are dark and wet, and the grains' tops glint)
-    const grainy = smoothstep(0.03, 0.18, f2.r).mul(0.42).add(0.58).mul(bubbles.mul(0.7).add(0.6));
-    const tops = smoothstep(0.6, 0.85, f2.r).mul(0.7);
+    // (and, close, the burst's own mottling and its single bright drops)
+    const grainy = smoothstep(0.03, 0.18, f2.r).mul(0.42).add(0.58).mul(bubbles.mul(0.7).add(0.6)).mul(clumps.mul(0.8).add(1));
+    const tops = smoothstep(0.6, 0.85, f2.r).mul(0.7).add(real ? smoothstep(0.3, 0.75, real.b).mul(0.6) : float(0));
     const churnLit = vec3(U.whiteColor).mul(grainy)
       .mul(key.mul(nlF.mul(0.92).add(0.08).add(tops)).mul(f1.g.mul(0.5).add(0.72)).add(fill.mul(hollow)).add(animal)).div(Math.PI);
     // fresh white water is brighter than a whitecap's old foam; what shows of either is its cover, and thin foam

@@ -86,8 +86,8 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
     // awake: back and higher, the whole animal and its island in one frame (the standing arms reach about 200 m out)
     wide(o) {
       const a = S.wideAngle;
-      o.pos.set(Math.sin(a) * 500, 78 + Math.sin(world.t * 0.07) * 5, Math.cos(a) * 500);
-      o.look.set(0, 38, -12); o.fov = 36; o.across = 1.5; o.lift = 7;
+      o.pos.set(Math.sin(a) * 380, 60 + Math.sin(world.t * 0.07) * 4, Math.cos(a) * 380);
+      o.look.set(0, 32, -12); o.fov = 36; o.across = 1.5; o.lift = 7;
     },
   };
   // a frame narrower than `across` keeps what that frame sees across: it opens the lens instead
@@ -101,7 +101,6 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
   // camera back (seconds), and how quickly it goes back
   const LOOK = { yaw: 1.0, pitch: 0.5, most: 6, rest: 5, ease: 1.1 };
   const look = { yaw: 0, pitch: 0, zoom: 1, idle: 99 };
-  const touched = { t: -99, x: 0, z: 0 };                    // the last tap that pushed the sea: when, and where
   const UP = new THREE.Vector3(0, 1, 0);
   // The camera travels between two places round the island, never through it: the angle about the island's axis, the
   // distance from it and the height are eased separately.
@@ -159,9 +158,7 @@ export function makeDirector(world, { kraken = null, ocean = null, score = null,
   const wakeOrQueue = () => { if (K) enter('waking'); else S.queued = true; };
   input?.on('tap', (x, y) => {
     seaPoint(x, y, reach);
-    // a fingertip on the sea: a small dip that spreads as rings, never a pit, and taps on one spot do not pile up
-    const again = world.t - touched.t < 0.9 && Math.hypot(reach.x - touched.x, reach.z - touched.z) < 25;
-    if (!again) { ocean?.touch?.(reach, 0.3); touched.t = world.t; touched.x = reach.x; touched.z = reach.z; }
+    ocean?.touch?.(reach);                                   // a fingertip on the sea: rings (the sea spaces touches itself)
     sound?.play?.('touch', { pan: x * 0.7 });
     if (S.mode === 'asleep') wakeOrQueue();
     else if (S.mode === 'settling') S.again = true;        // it finishes sinking, then comes straight back up

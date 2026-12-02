@@ -147,7 +147,7 @@ async function boot() {
 
   // A GPU that cannot keep up draws fewer pixels instead of fewer frames, and more again when it can. Frames are not
   // judged while parts are still arriving (the animal compiles in the background) or for a moment after a change.
-  // (`ratio` is the share of the sharpest picture this screen is given, world.sharpest(): from all of it down to half)
+  // (`ratio` is the share of the sharpest picture this screen is given, world.sharpest(): from all of it down to three quarters)
   let slow = 0, quick = 0, ratio = 1, calm = 0;
   world.onFrame((dt) => {
     if (!window.__sfp?.ready) return;
@@ -155,7 +155,7 @@ async function boot() {
     slow = slow * 0.97 + (dt > 0.034 ? 0.03 : 0);
     quick = dt < 0.02 ? quick + dt : 0;
     let next = ratio;
-    if (slow > 0.6 && ratio > 0.5) next = Math.max(0.5, ratio - 0.125);
+    if (slow > 0.6 && ratio > 0.75) next = Math.max(0.75, ratio - 0.125);   // never under three quarters: below that it reads as coarse
     else if (quick > 4 && ratio < 1) next = Math.min(1, ratio + 0.125);
     if (next !== ratio) { ratio = next; slow = 0; quick = 0; calm = 2; world.renderer.setPixelRatio(world.sharpest() * ratio); dispatchEvent(new Event('resize')); }
   });

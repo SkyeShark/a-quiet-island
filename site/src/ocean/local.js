@@ -1,7 +1,7 @@
 // The sea's local layer: a small sea of its own over a window of the world, where bodies meet the water. It carries
 // what the open sea's patches cannot: the swell a body throws when it comes up through the surface or goes under, the
-// wake of a body moving through it, the water piled round a body standing in it, a ring where the sea is touched,
-// and the foam all of these churn.
+// wake of a body moving through it, the water piled round a body standing in it, the sea closing over a body that
+// has gone under, and the foam all of these churn. (A touch's rings are not here: ripples.js.)
 //
 //   const local = makeLocal(world, { N: 512, cell: 1.5, centre: [0, 0], U, bed });
 //   local.texture          rgba16float with mips over the window: x, z the horizontal displacement and y the height of
@@ -41,7 +41,7 @@
 //     collar of piled water and foam (drawn straight into the result, not into the water's motion);
 //   - the bed (the depth layer) rising under the water lifts the water above it, the more the nearer it is, unevenly
 //     (heaved water is a jumble of humps, not one glassy dome);
-//   - a stir pushes the water once (a touch's hollow, the hollow a body leaves as it goes under); the waves that makes
+//   - a stir pushes the water once (the hollow a body leaves as it goes under); the waves that makes
 //     are the layer's own, and inside the stir's reach their crests are white while they are sharp, so a ring is seen
 //     going out; where the sea closes over a body a front of white water converges and collapses (drawn into the
 //     result, and left behind as foam);
@@ -52,7 +52,7 @@ import { THREE } from '../world.js';
 import { butterflies } from './cascades.js';
 
 export const MAX_BODIES = 16;
-export const MAX_STIRS = 12;
+export const MAX_STIRS = 20;        // (an arm lying down is closed over stretch after stretch: a dozen and more at once)
 const G = 9.81;
 const FXP = 1e5;                  // the deposit's fixed point: foam cover per unit
 
@@ -228,7 +228,7 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
       eta.addAssign(B.x.mul(float(1).sub(B.z.mul(r2))).mul(g));
       fo.addAssign(g.mul(B.w));
       // (its crests carry white out to its reach, but not over the push itself: the heap a hollow rebounds into is
-      // dark water under its jet, not a white cone)
+      // dark water, not a white cone)
       reach.assign(max(reach, C.y.mul(sat(C.x.sub(d).div(4))).mul(smoothstep(B.y.mul(0.45), B.y.mul(1.2), d))));
       // (a gentle push's waves are read as higher by its own factor, inside its reach)
       keen.assign(max(keen, E.x.mul(sat(C.x.sub(d).div(4)))));
