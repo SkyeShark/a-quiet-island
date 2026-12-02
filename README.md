@@ -43,9 +43,10 @@ Every part comes from an open-source project of ours, running live in the page o
   laces the waterline after each surge; the head is read from its own skin, so its waterline stays smooth however
   close you zoom, and the sea's finer rings follow where the view looks. A small sea of its own round the animal
   gives every arm a collar, a wake and the heave of what rises or sinks, and closes over an arm as it goes under.
-  The animal over the water shades it and shows in it darkly. An arm lying in the sea presses on it: the water heaps
-  against the flank it pushes and climbs it, a trough and a wake run behind, the wind sea breaks white where it
-  meets the arm and lies down in its lee, and when the arm lifts out the sea closes white along where it lay. Water
+  The animal over the water shades it and shows in it darkly. An arm lying in the sea presses on it: the water stands
+  against the flank it pushes as a foaming mound, a trough and a wake run behind, the wind sea breaks white where it
+  meets the arm and lies down in its lee, a crest runs over its back where it lies low and pours off the far side,
+  and when the arm lifts out the sea closes white along where it lay. Water
   runs off whatever comes out of the sea as curtains that thin into ropes and drops, and spray is cut from
   photographs of real white water (CC0), lit by the piece's own sun. A fingertip on the sea sends out rings, the
   deep-water answer to a short press. At night the animal's lights pool on the water.
@@ -60,7 +61,8 @@ Every part comes from an open-source project of ours, running live in the page o
 - **The kraken** is the octopus of eidoverse-video's creature creator (`eidoverse/bestiary`), loaded through its
   own runtime at 450 times life size. `src/kraken/` moves its arms: their rise, their sway while they stand, and the
   reach, where the arm leans over from its base as a limb with no bones bends, its curled end coming over last, a
-  bend runs out along it, and it lies in the sea on the sea's own swell, carried by the water, while the end,
+  bend runs out along it, and it lies in the sea on the sea's own swell, carried by the water, its thinner outer
+  stretch settling low enough for the swell to wash over it, while the end,
   leading, curls and feels round the point. Let go, the arm floats up, lifts its end off the point and rears back
   into its stand. It gives the animal an eye with a slit pupil that follows the light, turrets that are rock while
   it sleeps, small movements in its sleep, skin that is wet when it has just come out of the sea, and lights in its
