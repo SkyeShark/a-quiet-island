@@ -10,7 +10,9 @@ your own clock. Left alone it is a quiet shot: a slow circle round the island, t
 The island is the back of a kraken asleep just under the surface, and two rocks off its bow are its eyes. Touch it,
 and colour runs through the rock; on the note the music has kept back all through the sleep, an eye opens at the
 waterline and the head lifts; arms rise out of the sea around the island. Hold a finger on the sea and an arm
-reaches for it, lying out low over the water and curling where you hold. Let go, and it settles back to sleep.
+leans over and reaches for it, lying in the water, which heaps and breaks white along it, and curling where you
+hold; move the finger and it ploughs after it. Let go: the water pours off it as it rears back, and in a while the
+animal settles back to sleep.
 
 **Touch:** a tap wakes it; a finger held still on the sea is held by an arm; a drag looks around; a pinch or the
 wheel zooms in. Left alone for a few seconds, the camera goes back to its shot.
@@ -38,11 +40,15 @@ Every part comes from an open-source project of ours, running live in the page o
   and foam are worked out per pixel from the same waves and filtered by distance, and the horizon meets the sky's
   own colour. Two more layers know the bodies in it. Over the bottom (the island's rock, the animal's head and back)
   the waves feel the depth and die on the shore, the shallows take the colour of what is under them, and broken foam
-  laces the waterline after each surge. A small sea of its own round the animal gives every arm a collar, a wake and
-  the heave of what rises or sinks, and closes over an arm as it goes under. Water runs off whatever comes out of
-  the sea as curtains that thin into ropes and drops, and spray is cut from photographs of real white water (CC0),
-  lit by the piece's own sun. A fingertip on the sea sends out rings, the deep-water answer to a short press. At
-  night the animal's lights pool on the water.
+  laces the waterline after each surge; the head is read from its own skin, so its waterline stays smooth however
+  close you zoom, and the sea's finer rings follow where the view looks. A small sea of its own round the animal
+  gives every arm a collar, a wake and the heave of what rises or sinks, and closes over an arm as it goes under.
+  The animal over the water shades it and shows in it darkly. An arm lying in the sea presses on it: the water heaps
+  against the flank it pushes and climbs it, a trough and a wake run behind, the wind sea breaks white where it
+  meets the arm and lies down in its lee, and when the arm lifts out the sea closes white along where it lay. Water
+  runs off whatever comes out of the sea as curtains that thin into ropes and drops, and spray is cut from
+  photographs of real white water (CC0), lit by the piece's own sun. A fingertip on the sea sends out rings, the
+  deep-water answer to a short press. At night the animal's lights pool on the water.
 - **The island** was made with the terrain tool of eidoverse-video's Blender edition, through its own stages: a
   tilted block raised and crept, a coast cut into it, the granite broken along its joints. Its scan-based surface
   material, shore zonation, boulders, pools and masks came out of the tool with the meshes, and the page's material
@@ -53,9 +59,12 @@ Every part comes from an open-source project of ours, running live in the page o
   material, impostors and wind, and planted where the terrain tool left soil (`src/forest/`).
 - **The kraken** is the octopus of eidoverse-video's creature creator (`eidoverse/bestiary`), loaded through its
   own runtime at 450 times life size. `src/kraken/` moves its arms: their rise, their sway while they stand, and the
-  reach, where a bend runs out along the arm from its base and the end, leading, curls and feels round the point.
-  It gives the animal an eye with a slit pupil that follows the light, turrets that are rock while it sleeps, small
-  movements in its sleep, and lights in its skin at night.
+  reach, where the arm leans over from its base as a limb with no bones bends, its curled end coming over last, a
+  bend runs out along it, and it lies in the sea on the sea's own swell, carried by the water, while the end,
+  leading, curls and feels round the point. Let go, the arm floats up, lifts its end off the point and rears back
+  into its stand. It gives the animal an eye with a slit pupil that follows the light, turrets that are rock while
+  it sleeps, small movements in its sleep, skin that is wet when it has just come out of the sea, and lights in its
+  skin at night.
 - **The music** was composed for the piece (D Dorian, 6/8) and rendered with eidoverse-video's synthesis kit: an
   asleep state and an awake state of one theme, and the passages between them, joined on bar lines
   (`src/direct/score.js` plays them; the waking keeps time with the music).
