@@ -16,6 +16,7 @@
 //   bed.sample(xz)     TSL, any stage (an explicit level, so compute too): the texel at a world point
 //   bed.heightNode(xz) TSL: the bottom's height at a world point
 //   bed.level(xz)      TSL: the water's level there from the swell (the long bands, through the mesh's own lattice)
+//   bed.bandLevel(xz, i)  TSL: the same from one of those bands alone (0 the swell's, 1 the wind sea's)
 import { THREE } from '../world.js';
 import { latticeNodes } from './surface.js';
 
@@ -87,17 +88,18 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
 
   // the water's level from the long waves (the swell), the same lattice the mesh reads
   const long = cascades.filter((c) => c.band.shortest > 1.5).slice(0, 2);
+  const bandAt = (p, c) => {
+    const lat = latticeNodes(p, c.band);
+    const uv = p.div(c.band.L).toVar();
+    const t = c.dispNode ?? texture(c.disp);
+    const y = t.sample(uv.add(lat.o1)).level(0).y.mul(lat.w.x)
+      .add(t.sample(uv.add(lat.o2)).level(0).y.mul(lat.w.y))
+      .add(t.sample(uv.add(lat.o3)).level(0).y.mul(lat.w.z));
+    return y.mul(sqrt(lat.norm2));
+  };
   const levelAt = (p) => {
     let L = float(0);
-    for (const c of long) {
-      const lat = latticeNodes(p, c.band);
-      const uv = p.div(c.band.L).toVar();
-      const t = c.dispNode ?? texture(c.disp);
-      const y = t.sample(uv.add(lat.o1)).level(0).y.mul(lat.w.x)
-        .add(t.sample(uv.add(lat.o2)).level(0).y.mul(lat.w.y))
-        .add(t.sample(uv.add(lat.o3)).level(0).y.mul(lat.w.z));
-      L = L.add(y.mul(sqrt(lat.norm2)));
-    }
+    for (const c of long) L = L.add(bandAt(p, c));
     return L;
   };
 
@@ -188,6 +190,8 @@ export function makeBed(world, { size = 1024, cascades = [] } = {}) {
     sample, spill, heightNode: (xz) => sample(xz).x,
     // the water's level at a world point from the swell (TSL, any stage)
     level: (xz) => (long.length ? levelAt(xz) : float(0)),
+    // the same from one band alone: 0 the swell's (waves from a few tens of metres up), 1 the wind sea's
+    bandLevel: (xz, i) => (long[i] ? bandAt(xz, long[i]) : float(0)),
     get active() { return slots.some((s) => s.source); },
     objects: () => slots.filter((s) => s.source?.object).map((s) => s.source.object),
     set(sources) {

@@ -23,7 +23,9 @@
 //   flesh        the animal's arms over the water (flesh.js): the key light's shade under them (no glitter, no sunlit
 //                colour in the water there), the flesh itself mirrored by the facets in place of the sky (the dark
 //                smear under and in front of a body low over water), the sky it hides from the water under it, white
-//                water along flesh that lies in the sea, rings where its water still drips
+//                water along flesh that lies in the sea, rings where its water still drips, water washing over an
+//                arm's back (the skin seen through it, white where it is thin), and the small waves laid down in the
+//                lee of an arm lying in the sea (local.js)
 //   foam         whitecaps where the fold measure, held over time, has dropped, broken up by a cellular lace texture;
 //                white water (churned at a shore, by the bodies, by the spray) cut from a froth texture read at four
 //                sizes: masses with dark water between them, rims frayed into lace, lobes and grains with a relief the
@@ -152,8 +154,10 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
         const damp = bandDamping(c.band, depth);
         move.addAssign(sum.mul(sqrt(lat.norm2)).mul(vec3(damp.side, damp.up, damp.side)));
       }
-      // the local layer: what the bodies in the sea do to it
-      if (local) move.addAssign(localAt(at).xyz);
+      // the local layer: what the bodies in the sea do to it, band-limited as the patches are to what this spacing can
+      // carry (its mips): a heap a few metres across drawn on quads metres apart was a faceted point (the finer detail
+      // is in the shading, which reads the layer's own slope)
+      if (local) move.addAssign(localAt(at, max(log2(gap.div(local.cell)), 0)).xyz);
       // the rings of a touch (they die away over the shallows, as the sea's own waves do)
       if (ripples) move.y.addAssign(ripples.at(at).x.mul(sat(depth.div(1.5))));
       return vec3(at.x.add(move.x), move.y, at.y.add(move.z));
@@ -229,6 +233,10 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const rings = ripples ? ripples.at(rest).mul(sat(depth.div(1.5))).toVar() : null;
     const ruffle = rings ? rings.w.oneMinus().toVar() : null;
     if (rings) variance.mulAssign(ruffle.mul(ruffle));
+    // the lee of flesh lying in the sea lays the small waves down (the longer ones it lays down in the local layer's
+    // own height, local.js): the waves under three metres and the ripples below the patches, drawn that much smaller
+    const still = local ? float(1).sub(local.lyingAt(rest).x.mul(U.fleshLee)).toVar() : null;
+    if (still) variance.mulAssign(still.mul(still));
     for (const c of cascades) {
       const lat = latticeNodes(rest, c.band);
       const uv = rest.div(c.band.L).toVar(), ux = gx.div(c.band.L).toVar(), uy = gy.div(c.band.L).toVar();
@@ -238,7 +246,9 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
       const e = t.sample(uv.add(lat.o3)).grad(ux, uy).toVar();
       const w = lat.w;
       const side = bandDamping(c.band, depth).side;
-      const damp = rings && c.band.longest < 3.5 ? side.mul(ruffle) : side;
+      const small = c.band.longest < 3.5;
+      const laid = small && still ? side.mul(still) : side;
+      const damp = rings && small ? laid.mul(ruffle) : laid;
       slope.addAssign(a.xy.mul(w.x).add(b.xy.mul(w.y)).add(e.xy.mul(w.z)).mul(sqrt(lat.norm2)).mul(damp));
       const lost = max(a.z.sub(dot(a.xy, a.xy)), 0).mul(w.x.mul(w.x))
         .add(max(b.z.sub(dot(b.xy, b.xy)), 0).mul(w.y.mul(w.y)))
@@ -357,7 +367,10 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
       over = fleshOver(flesh, { P, L: lightDir, R: pre.R, s1: pre.s1, nv: pre.nv, lap });
       if (opts.debug === 'flesh') return vec4(over.shade, over.sky, over.mirror, 1);
       if (opts.debug === 'wash') return vec4(over.wash, over.drip, churned, 1);
+      if (opts.debug === 'lying') return vec4(local ? local.lyingAt(rest).x : float(0), sat(over.awash), local ? local.lyingAt(rest).y : float(0), 1);
       churned.assign(max(churned, over.wash.mul(U.fleshWash).mul(0.9)));
+      // water washing over an arm's back: white where it is thin and tumbling (a few centimetres to most of a metre)
+      churned.assign(max(churned, sat(over.awash.div(0.06)).mul(sat(float(1).sub(over.awash.div(0.9)))).mul(0.7).mul(U.fleshSheet)));
       // rings where its water falls into the sea: drawn while a pixel can hold a ripple; beyond that the water there
       // is only rougher
       const dripping = over.drip.mul(U.fleshDrip).toVar();
@@ -500,6 +513,11 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
       const Tw = exp(vec3(mix(water, float(20), overhang)).mul(-2).div(U.shallowReach)).toVar();
       const bottom = mix(vec3(U.rockColor), vec3(U.skinColor), under.y);
       body = mix(body, bottom.mul(down).div(Math.PI), Tw);
+    }
+    // water washing over an arm's back shows the skin through it, as shallow water over the bottom does
+    if (over) {
+      const Ts = exp(vec3(max(over.awash, 0)).mul(-2).div(U.shallowReach)).toVar();
+      body = mix(body, vec3(U.skinColor).mul(down).div(Math.PI), Ts.mul(smoothstep(0, 0.02, over.awash)).mul(U.fleshSheet));
     }
     // water full of fine bubbles sends the light back: milky grey-green round white water and in its gaps
     body = mix(body, vec3(U.aeratedColor).mul(down).div(Math.PI), aerated.mul(0.4));

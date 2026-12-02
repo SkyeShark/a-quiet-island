@@ -27,6 +27,10 @@
 //                          false when the place is outside the window
 //   local.update(dt)
 //   local.at(xz)           TSL, any stage: (dx, height, dz, foam) at a world point, faded out toward the window's rim
+//   local.lying            rgba16float over the same window: x how far the short waves are laid down (the lee of flesh
+//                          lying in the sea), y how far inside the waterline of such flesh (1 well inside it), z 0,
+//                          w 1 under and at its waterline, falling to 0 two cells out
+//   local.lyingAt(xz)      TSL, any stage: that texture at a world point
 //   local.deposit(xz, a)   TSL, compute: foam cover `a` landed at a world point this frame (the spray's landings), summed
 //                          with atomics and taken into the water's foam on the next step
 //
@@ -45,6 +49,16 @@
 //     are the layer's own, and inside the stir's reach their crests are white while they are sharp, so a ring is seen
 //     going out; where the sea closes over a body a front of white water converges and collapses (drawn into the
 //     result, and left behind as foam);
+//   - flesh lying in the sea (an arm laid along it, as flesh.js hands it over) bears on the water as a pressure: the
+//     water under it is held down as far as the flesh lies in it, and the water it displaces goes out as the layer's
+//     own waves. So flesh that comes down on the sea pushes a swell out from both its flanks, flesh that slides
+//     through it raises a bow wave that runs ahead and parts and leaves a trough and a wake, and flesh that lifts out
+//     lets the water close over where it lay. Beside it (drawn into the result): the wind sea is thrown back off its
+//     weather flank, where the run-up breaks white, and laid down in its lee; while it slides, water piles against
+//     the flank it pushes and falls away from the other, white where it breaks and where it falls in, and that white
+//     is left behind as its wake; under it the surface is drawn as the open sea stands there (the run-up of the wind
+//     sea higher near its weather edge), so a crest higher than its back washes over it, and pours off its lee side
+//     white;
 //   - water that has steepened past breaking turns white, as does water the spray falls into;
 //   - over dry bed the water is held still, over shallow bed the waves are absorbed;
 //   - near the window's rim the waves are absorbed, so nothing wraps round.
@@ -95,7 +109,15 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     crestSharp: uniform(0.02 * 1.5 / cell), crestRange: uniform(0.06 * 1.5 / cell),
     crestTrail: uniform(0.15),    // the foam a white crest leaves behind it (cover per second)
     rim: uniform(2.6),            // metres: the width of the zone round a body where it acts on the water
-    keel: uniform(1.2),           // metres: how deep flesh lying in the sea presses the water down under it, at most
+    // flesh lying in the sea: the head of pressure it bears on the water with (metres of water, at most `keel`: the
+    // depth its underside reaches under the water, held to that), as a share of the full head (`press`); how fast the
+    // water's motion dies under it (per second)
+    keel: uniform(2.5), press: uniform(1), hullDamp: uniform(1.2),
+    reflect: uniform(0.8),        // the share of the wind sea thrown back off the weather flank of flesh lying deep in it
+    shelter: uniform(0.65),       // the share of the wind sea laid down in its lee
+    // while it slides across its own line: water piled against the flank it pushes and drawn down along the other, as
+    // shares of the head its speed across gives (v^2 / 2g)
+    pile: uniform(0.55), trough: uniform(0.45),
     foamLife: uniform(5.0),       // seconds for foam to fall to 1 / e
     shoreAbsorb: uniform(2.5),    // per second, over bed at the surface
     // per second on the longest waves, growing with the fourth power of the wave number: the shortest waves the
@@ -124,6 +146,18 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
   out.minFilter = THREE.LinearMipmapLinearFilter;
   out.generateMipmaps = true;
   const lastOut = texture(out);                    // the last step's result, read by the next step's sources
+  // what flesh lying in the sea does to the surface beside the height: (the lee's calm, how far inside its waterline,
+  // 0, 1 under and at its waterline)
+  const lyingTex = new THREE.StorageTexture(N, N);
+  lyingTex.name = 'ocean_local_lying';
+  lyingTex.format = THREE.RGBAFormat;
+  lyingTex.type = THREE.HalfFloatType;
+  lyingTex.colorSpace = THREE.NoColorSpace;
+  lyingTex.wrapS = lyingTex.wrapT = THREE.ClampToEdgeWrapping;
+  lyingTex.magFilter = THREE.LinearFilter;
+  lyingTex.minFilter = THREE.LinearFilter;
+  lyingTex.generateMipmaps = false;
+  const lyingNode = texture(lyingTex);
 
   const fBitrev = wgslFn(`fn localBitrev(x: u32) -> u32 { return reverseBits(x) >> ${32 - LOG}u; }`);
 
@@ -160,8 +194,9 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     const hN = lastOut.sample(uvc.add(vec2(0, du))).level(0).y.toVar(), hS = lastOut.sample(uvc.sub(vec2(0, du))).level(0).y.toVar();
     const hC = lastOut.sample(uvc).level(0).y.toVar();
     const sx = hE.sub(hW), sz = hN.sub(hS);
-    const steep = sqrt(sx.mul(sx).add(sz.mul(sz))).div(2 * cell);
-    fo.addAssign(sat(steep.sub(K.breakSlope).mul(5)).mul(dt).mul(K.breakFoam));
+    const steep = sqrt(sx.mul(sx).add(sz.mul(sz))).div(2 * cell).toVar();
+    // (its white is added once the flesh lying in the sea is known: the water held down under flesh is not a face that
+    // breaks, and neither is the slope down into it at its waterline)
     // how sharp the surface is here (a crest is sharp and above the rest level)
     const sharp = hC.mul(4).sub(hE).sub(hW).sub(hN).sub(hS).div(cell * cell);
     // the spray that came down here
@@ -226,18 +261,34 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     });
 
     // Flesh lying along the water (flesh.js: the animal's arms as capsules; flesh that stands through the surface is
-    // a body, above). Where it lies in the sea it presses the water down under it, deepest under its middle line and
-    // not at all at its waterline, as deep as it lies in and no deeper than `keel`: a dent that goes where the flesh
-    // goes. What the dent sends out as it travels (the wave ahead of it, the wake behind) and when the flesh lets it
-    // go (the sea closing where an arm has lifted off) are the layer's own waves. Along its waterline lies a line of
-    // foam that laps, churns up as the flesh moves through the water and is left behind when it goes.
+    // a body, above). Where it lies in the sea it bears on the water with the head of water its underside displaces
+    // (deepest under its middle line, nothing at its waterline, at most `keel`): the water under it is held down that
+    // far, and what it displaces goes out as the layer's own waves, so its landing, its sliding (the bow wave, the
+    // trough, the wake) and its lifting out (the sea closing where it lay) are the water's own answer. Beside it, from
+    // the flesh nearest here: the wind sea thrown back off its weather flank and laid down in its lee, the water piled
+    // against the flank it pushes and drawn down along the other, white where that breaks and where water falls in
+    // behind it (left behind as its wake), and white where a crest that washed over its back pours off its lee side.
+    const hull = float(0).toVar();                 // the head of water the flesh bears on the water here (metres)
+    // (how far this cell is under such flesh, inside its waterline: 1 well inside, 0 at its waterline and out; and the
+    // wind sea's run-up over its back there)
+    const under = float(0).toVar(), runUp = float(0).toVar();
+    const calm = float(0).toVar(), hullMask = float(0).toVar();
     if (flesh) {
-      const level = bed.level(p).toVar();                      // the swell's level here
+      // the swell's level here (bed.level: the long bands' height, here read band by band) and the wind sea's own
+      // height (the waves a few to thirty metres long)
+      const windSea = bed.bandLevel(p, 1).toVar();
+      const level = bed.bandLevel(p, 0).add(windSea).toVar();
+      const wa = vec2(U.windAlong.x, U.windAlong.y).toVar();   // the way the wind sea runs
+      // the flesh lying in the sea nearest here: how far outside its waterline (metres; under 0 inside it), its middle
+      // line here, its radius, its waterline's half-width, how far it lies in, how deep it reaches, its velocity
+      const nGap = float(1e4).toVar(), nMid = vec3(0).toVar(), nR = float(1).toVar(), nHalf = float(1).toVar();
+      const nIn = float(0).toVar(), nDeep = float(0).toVar(), nVel = vec3(0).toVar();
       Loop({ start: int(0), end: flesh.groups, type: 'int', condition: '<', name: 'g' }, ({ g }) => {
         const GA = flesh.ga.element(g).toVar(), GB = flesh.gb.element(g).toVar();
         const gu = GB.xz.sub(GA.xz).toVar(), gw = p.sub(GA.xz).toVar();
         const gd = length(gw.sub(gu.mul(sat(dot(gw, gu).div(max(dot(gu, gu), 1e-4))))));
-        If(gd.lessThan(GA.w.add(5)).and(min(GA.y, GB.y).sub(GA.w).lessThan(3)), () => {
+        // (what it does to the water reaches a few tens of metres out from it: the lee, the thrown-back sea)
+        If(gd.lessThan(GA.w.add(26)).and(min(GA.y, GB.y).sub(GA.w).lessThan(3)), () => {
           const code = int(GB.w).toVar(), first = code.div(int(8)).toVar(), end = first.add(code.sub(first.mul(int(8)))).toVar();
           Loop({ start: first, end, type: 'int', condition: '<', name: 'c' }, ({ c }) => {
             const A = flesh.a.element(c).toVar(), B = flesh.b.element(c).toVar(), X = flesh.x.element(c).toVar();
@@ -246,34 +297,105 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
             const t = sat(dot(p.sub(A.xz), u.xz).div(max(flat.mul(flat), 1e-4))).toVar();
             const mid = A.xyz.add(u.mul(t)).toVar(), r = mix(A.w, B.w, t).toVar();
             const d = length(p.sub(mid.xz)).toVar();
-            // (flesh that lies more level than it stands, and no lump of ground, which the depth layer holds; its
-            // middle line's height over the swell here, moved down so that its lowest line is at the rims of the
-            // suckers under it, which meet the water first)
+            // (flesh that lies more level than it stands, and no lump of ground, which the depth layer holds)
             const lying = smoothstep(0.35, 0.7, flat.div(max(length(u), 1e-3))).mul(select(X.w.lessThan(-0.5), float(0), float(1))).toVar();
-            const axis = mid.y.sub(level).sub(r.mul(SUCKERS - 1).mul(lying)).toVar();
-            // half the width of the flesh where the water's level cuts it, and how deep its lowest line lies in
+            // its middle line's height over the swell here; where the water meets it, that line moved down so that its
+            // lowest line is at the rims of the suckers under it, which meet the water first
+            const body = mid.y.sub(level).toVar();
+            const axis = body.sub(r.mul(SUCKERS - 1).mul(lying)).toVar();
+            // half the width of the flesh where the water's level cuts it (at the suckers' rims, and the body's own)
             const half = sqrt(max(r.mul(r).sub(axis.mul(axis)), 0)).toVar();
+            const halfB = max(sqrt(max(r.mul(r).sub(body.mul(body)), 0)), 0.1).toVar();
             const inWater = sat(r.sub(abs(axis)).div(0.5)).mul(lying).toVar();
-            const sunk = clamp(r.sub(axis), 0, K.keel);
-            const within = sat(float(1).sub(d.div(max(half, 0.1)).mul(d.div(max(half, 0.1)))));
-            const dent = sunk.mul(within).negate();
-            const press = inWater.mul(sat(eta.sub(dent).div(0.2))).mul(smoothstep(0, 0.15, within)).toVar();
-            eta.addAssign(dent.sub(eta).mul(press).mul(float(1).sub(exp(dt.negate().div(0.1)))));
-            phi.mulAssign(float(1).sub(press.mul(float(1).sub(exp(dt.mul(-5))))));
-            // its waterline: a line of foam as wide as the flesh is thick, at most, and fainter along a thin end
-            const off = d.sub(half).div(min(K.rim.mul(0.55), r.mul(0.5).add(0.4)));
+            // the head it bears on the water: the depth of its underside under the water, deepest under its middle
+            // line and nothing at its waterline
+            const within = sat(float(1).sub(d.div(halfB).mul(d.div(halfB)))).toVar();
+            hull.assign(max(hull, clamp(r.sub(body), 0, K.keel).mul(within).mul(inWater)));
+            // (the surface is drawn under the flesh as the open sea stands there, the pressure's hollow left out: hidden
+            // in the flesh where it stands out of the water, and over its back where a crest is higher than it; the wind
+            // sea runs up the weather flank, thrown back off it, and stands higher near that edge as it crosses)
+            const inside = sat(within.mul(4)).mul(inWater).toVar();
+            If(inside.greaterThan(under), () => {
+              under.assign(inside);
+              const ax = u.xz.div(max(flat, 1e-3));
+              const into = wa.negate().sub(ax.mul(dot(wa.negate(), ax))).toVar();     // toward the weather, across it
+              const side = length(into).toVar();
+              const across = dot(p.sub(mid.xz), into.div(max(side, 1e-3)));            // + toward the weather side
+              const fromEdge = max(half.sub(across), 0);
+              runUp.assign(windSea.mul(K.reflect).mul(side).mul(sat(r.sub(body).div(3))).mul(exp(fromEdge.negate().div(half.mul(0.6).add(1)))));
+            });
+            // the nearest of the flesh lying in the sea
+            const gap = d.sub(half).toVar();
+            If(inWater.greaterThan(0.05).and(gap.lessThan(nGap)), () => {
+              nGap.assign(gap); nMid.assign(mid); nR.assign(r); nHalf.assign(half); nIn.assign(inWater);
+              nDeep.assign(sat(r.sub(body).div(3))); nVel.assign(X.xyz);
+            });
+            // its waterline: a line of foam as wide as the flesh is thick, at most, and fainter along a thin end; a wash
+            // that laps along it, more on the side the sea comes from
+            const off = gap.div(min(K.rim.mul(0.55), r.mul(0.5).add(0.4)));
             const line = exp(off.mul(off).negate()).mul(inWater).mul(sat(r.div(4))).toVar();
             const speed = min(length(X.xyz), 30);
             fo.addAssign(line.mul(sat(speed.mul(0.2).add(0.04))).mul(dt).mul(1.5));
-            fo.addAssign(press.mul(sat(speed.mul(0.07))).mul(dt));
-            // (the wash along it, lapping: drawn straight into the result)
+            const weather = sat(dot(p.sub(mid.xz), wa).div(max(d, 1e-3)).negate().mul(1.5).add(0.5));
             const lapping = sin(dot(p, vec2(0.37, 0.29)).add(clock.mul(1.3))).mul(0.5).add(0.5);
-            collarF.addAssign(line.mul(lapping.mul(0.3).add(0.2)));
+            collarF.addAssign(line.mul(lapping.mul(0.25).add(0.1)).mul(weather.mul(0.7).add(0.3)));
             collarH.addAssign(line.mul(0.1));
           });
         });
       });
+      // the pressure, and the water's motion dying under the flesh
+      phi.subAssign(hull.mul(K.press).mul(G).mul(dt));
+      phi.mulAssign(float(1).sub(sat(hull.div(0.5)).mul(float(1).sub(exp(dt.negate().mul(K.hullDamp))))));
+      If(nGap.lessThan(1e3), () => {
+        const gap = max(nGap, 0).toVar();
+        hullMask.assign(sat(float(1).sub(nGap.div(2 * cell))));
+        const toward = p.sub(nMid.xz).toVar();
+        const dist = max(length(toward), 1e-3).toVar();
+        const n = toward.div(dist).toVar();                                  // level, out from its middle line
+        const facing = dot(n, wa).negate().toVar();                          // > 0: the wind sea runs at this flank
+        // the wind sea thrown back off the weather flank: the sea mirrored about the waterline, as off a wall, fading
+        // out over a wave's length or so; and the white of its run-up where a crest climbs the flank
+        const back = K.reflect.mul(sat(facing.mul(3))).mul(nDeep).mul(nIn).toVar();
+        const mirror = nMid.xz.add(n.mul(nHalf.mul(2).sub(dist)));
+        const thrown = bed.bandLevel(mirror, 1).mul(back).toVar();
+        collarH.addAssign(thrown.mul(exp(gap.negate().div(12))).mul(smoothstep(-0.5, 0.5, nGap)));
+        const climb = windSea.add(thrown).div(max(U.windSeaHeight.mul(2.2), 0.05)).sub(0.35);
+        const slap = back.mul(sat(climb)).mul(exp(gap.negate().div(2.2))).toVar();
+        collarF.addAssign(slap.mul(0.9));
+        fo.addAssign(slap.mul(dt).mul(2.5));
+        // the lee: the wind sea laid down behind it
+        const lee = K.shelter.mul(sat(facing.mul(-3))).mul(nDeep).mul(nIn).mul(exp(gap.negate().div(18))).toVar();
+        collarH.subAssign(windSea.mul(lee).mul(smoothstep(-0.5, 0.5, nGap)));
+        calm.assign(lee);
+        // sliding across its own line: the water piles against the flank it pushes (a bow wave hugging it, white
+        // along its crest when it is fast) and is drawn down along the other, where water falls in behind it, churned
+        // white: that white stays where it was made, and is the wake
+        const vAcross = dot(nVel.xz, n).toVar();                             // > 0: it moves toward here
+        const w = nHalf.mul(0.45).add(2.5).toVar();
+        const head = min(vAcross.mul(vAcross).div(2 * G), min(nR.mul(0.5), 3.5)).mul(nIn).toVar();
+        const hump = exp(gap.sub(w.mul(0.25)).div(w).mul(gap.sub(w.mul(0.25)).div(w)).negate()).toVar();
+        const behind = exp(gap.div(w.mul(1.3)).mul(gap.div(w.mul(1.3))).negate()).toVar();
+        collarH.addAssign(select(vAcross.greaterThan(0), head.mul(K.pile).mul(hump), head.mul(K.trough).mul(behind).negate()).mul(smoothstep(-0.5, 0.5, nGap)));
+        collarF.addAssign(sat(vAcross.sub(2.5).div(5)).mul(hump).mul(nIn).mul(0.85));
+        fo.addAssign(sat(vAcross.sub(2).div(5)).mul(hump).add(sat(vAcross.negate().sub(1.5).div(4)).mul(behind)).mul(nIn).mul(dt).mul(2.5));
+        // water poured off its back on this side (a crest that washed over it: the sea here standing higher than its
+        // back does near this edge) lands here, white
+        const shoulder = nMid.y.add(sqrt(max(nR.mul(nR).sub(nHalf.mul(nHalf).mul(0.64)), 0)));
+        const over = level.add(windSea).sub(shoulder);
+        const pour = sat(over.add(0.05).div(0.3)).mul(sat(facing.mul(-2).add(0.3))).mul(nIn).mul(exp(gap.negate().div(2.5))).mul(smoothstep(-0.5, 0.5, nGap)).toVar();
+        collarF.addAssign(pour.mul(0.8));
+        fo.addAssign(pour.mul(dt).mul(3));
+      });
+      // under the flesh the surface is drawn as the open sea stands there (with the run-up over its back), without the
+      // hollow its pressure holds in the water (drawn into the result): where the flesh stands out of the water that
+      // surface is inside it, and where a crest is higher than its back the crest is drawn over it (surface.js shows
+      // the skin through that water)
+      collarH.addAssign(runUp.sub(eta).mul(under));
     }
+    // water steepened past breaking turns white, but not the water held down under flesh lying in the sea or its slope
+    // at its waterline
+    fo.addAssign(sat(steep.sub(K.breakSlope).mul(5)).mul(dt).mul(K.breakFoam).mul(float(1).sub(hullMask.mul(0.9))));
+    if (flesh) textureStore(lyingTex, uvec2(ix, iz), vec4(calm, under, 0, hullMask));
 
     // stirs: the push (once), the white on the crests that run out from it, the sea closing over a body
     const reach = float(0).toVar(), keen = float(1).toVar();
@@ -413,7 +535,7 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     stirData[i * 5 + 3].set(radius, frontAt, front, s.seed);
   };
   const api = {
-    N, cell, span, texture: out, origin, spanU, K, bodyCount,
+    N, cell, span, texture: out, lying: lyingTex, origin, spanU, K, bodyCount,
     // world (x, z) -> is it inside the window, and how far from its rim (metres)
     inside(x, z) { const u = x - origin.value.x, v = z - origin.value.y; return Math.min(u, v, span - u, span - v); },
     setBodies(list) {
@@ -456,6 +578,12 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
       const rim = min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus())).mul(spanU);
       return lastOut.sample(uv).level(level).mul(sat(rim.div(40)));
     },
+    // TSL: what flesh lying in the sea does to the surface at a world point (local.lying), faded out toward the rim
+    lyingAt(xz) {
+      const uv = xz.sub(origin).div(spanU).toVar();
+      const rim = min(min(uv.x, uv.y), min(uv.x.oneMinus(), uv.y.oneMinus())).mul(spanU);
+      return lyingNode.sample(uv).level(0).mul(sat(rim.div(40)));
+    },
     // TSL, inside a compute kernel: foam cover `amount` landed at a world point (summed with atomics)
     deposit(xz, amount) {
       const g = xz.sub(origin).div(cell).toVar();
@@ -466,7 +594,7 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     // the bed under the window was given new bodies all at once (setDepth): its next reading starts afresh instead of
     // counting the new bottom as a rise (an animal's back appearing there would heave a wall of water)
     forgetBed() { bedPrev.value.array.fill(-1000); bedPrev.value.needsUpdate = true; },
-    dispose() { for (const k of kernels) k.dispose(); out.dispose(); },
+    dispose() { for (const k of kernels) k.dispose(); out.dispose(); lyingTex.dispose(); },
   };
   return api;
 }

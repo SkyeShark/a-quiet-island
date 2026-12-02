@@ -193,7 +193,9 @@ export function fleshNear(U, p, { arms = false } = {}) {
 //   lap    0..1, a slow unevenness along the water (how far the wash reaches just here, just now)
 // Sets (all 0..1): shade 1 lit .. 0 in the flesh's shade; sky 1 open .. 0 all hidden; mirror: the share of the mirrored
 // lobe the flesh fills; sun: how far that flesh faces the key light; rock: 1 where what is mirrored is a lump of rock,
-// 0 where it is the animal; wash: white water where flesh meets the sea; drip: water still falling from flesh above.
+// 0 where it is the animal; wash: white water where flesh meets the sea; drip: water still falling from flesh above;
+// and awash: metres of water standing over an arm's back at this point (a crest washing over it; 1000 with no arm
+// under the point).
 // Each group is asked only what concerns it here: what lies within a few metres of flesh (the sky it hides, the
 // wash, the drips) only near it, the shade only where the light's ray passes it, the mirror only where the lobe
 // reaches it; and how the mirrored flesh is lit is worked out once, for the stretch that fills the lobe most.
@@ -201,7 +203,7 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
   const { Loop, If, float, int, vec3, vec4, dot, max, min, length, clamp, smoothstep, sqrt, exp, mix, select, cross, normalize, abs, sign } = THREE;
   const sat = (x) => clamp(x, 0, 1);
   const shade = float(1).toVar(), sky = float(1).toVar(), mirror = float(0).toVar(), sun = float(0).toVar(), wash = float(0).toVar(), drip = float(0).toVar();
-  const rock = float(0).toVar();
+  const rock = float(0).toVar(), awash = float(1000).toVar();
   // (the stretch that fills the mirror most: its ends with their radii, and what it is)
   const bestA = vec4(0).toVar(), bestB = vec4(0).toVar(), bestKind = float(0).toVar();
   // The mirrored lobe of a rough sea: the facets' slopes turn the mirrored ray twice their angle, in full up and down
@@ -267,8 +269,12 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
           // ---- water still running off flesh that stands over this point of the sea
           const uh = u.xz.toVar(), tH = sat(dot(w.xz, uh).div(max(dot(uh, uh), 1e-4))).toVar();
           const cH = A.xyz.add(u.mul(tH)).toVar(), rH = mix(A.w, B.w, tH).toVar();
-          const dH = length(P.xz.sub(cH.xz));
+          const dH = length(P.xz.sub(cH.xz)).toVar();
           drip.assign(max(drip, max(X.w, 0).mul(smoothstep(rH.mul(0.6), rH.mul(1.2), dH).oneMinus()).mul(smoothstep(0.3, 1.5, cH.y.sub(rH.mul(0.4)).sub(P.y)))));
+          // ---- water standing over an arm's back here: the sea's surface is drawn above it (a crest washing over)
+          If(dH.lessThan(rH).and(arm.greaterThan(0.5)), () => {
+            awash.assign(min(awash, P.y.sub(cH.y.add(sqrt(max(rH.mul(rH).sub(dH.mul(dH)), 0))))));
+          });
         });
         If(lit, () => {
           // ---- the key light's ray: its nearest approach to the stretch (never behind the point)
@@ -324,5 +330,5 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
     sun.assign(max(dot(n, L), 0));
     rock.assign(select(bestKind.lessThan(-0.5).and(bestKind.greaterThan(-1.5)), float(1), float(0)));
   });
-  return { shade, sky, mirror, sun, rock, wash, drip };
+  return { shade, sky, mirror, sun, rock, wash, drip, awash };
 }

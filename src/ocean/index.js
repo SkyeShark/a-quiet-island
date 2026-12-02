@@ -40,11 +40,14 @@
 //       after each surge. Bottom that comes out of the water after being under it sheds water for a few seconds.
 //
 //   local layer   addLocal({ kraken }), or addLocal({ bodies: (list, dt) => ... }) for other bodies
-//       A small sea of its own over a window round the action (local.js): where each arm of the animal crosses the
-//       surface it wears a collar of piled water and foam, throws rings in the swell, a bow wave and a wake when it
-//       moves, and a heave of water and foam when it comes up or goes under; the bottom of the depth layer rising
-//       under the water lifts it (the head breaking the surface). Its height, sway and foam are added to the open
-//       sea's.
+//       A small sea of its own over a window round the action (local.js): where an arm of the animal stands through
+//       the surface it wears a collar of piled water and foam, throws rings in the swell, a bow wave and a wake when it
+//       moves, and a heave of water and foam when it comes up or goes under; where an arm lies along the sea it bears
+//       on the water, which answers with a bow wave, a trough and a wake as it slides and closes over where it lay as
+//       it lifts out, throws the wind sea back off its weather flank (white where the run-up breaks) and lays it down
+//       in its lee, and washes over its back where a crest is higher than it; the bottom of the depth layer
+//       rising under the water lifts it (the head breaking the surface). Its height, sway and foam are added to the
+//       open sea's.
 import { THREE } from '../world.js';
 import { parameterBlock, bandMoments, strongestWaves, omega, psi, gauss, loopOmega, LOOP_SECONDS } from './spectrum.js';
 import { makeCascades, makeReader, readPatch } from './cascades.js';
@@ -182,6 +185,12 @@ export async function makeOcean(world, options = {}) {
     fleshColor: uniform(new THREE.Color(0.36, 0.15, 0.10)),
     groundColor: uniform(new THREE.Color(0.15, 0.12, 0.08)),     // an island as the water mirrors it: red rock under dark wood
     fleshShade: uniform(1), fleshSky: uniform(1), fleshMirror: uniform(1), fleshWash: uniform(1), fleshDrip: uniform(1),
+    // the standard deviation of the height of the waves a few to thirty metres long (the second band): what a crest
+    // running up a body's flank is measured against (set with the sea state)
+    windSeaHeight: uniform(0.2),
+    // flesh lying in the sea, as the surface draws it: how far its lee lays the small waves down (local.js `lying`),
+    // and how much the water washing over its back shows the skin and whitens (1: as worked out; 0: none)
+    fleshLee: uniform(1), fleshSheet: uniform(1),
   };
   const glowData = Array.from({ length: MAX_GLOW * 2 }, () => new THREE.Vector4());
   U.glowSegments = uniformArray(glowData, 'vec4');
@@ -196,6 +205,7 @@ export async function makeOcean(world, options = {}) {
     U.P0.value.fromArray(P[0]); U.P1.value.fromArray(P[1]); U.P2.value.fromArray(P[2]); U.P3.value.fromArray(P[3]);
     U.subVariance.value = bandMoments(P, bands[bands.length - 1].kHi, 2 * Math.PI / 0.005, 48, 32).mss;
     U.windAlong.value.set(P[1][0], P[1][1]);
+    U.windSeaHeight.value = Math.sqrt(Math.max(bandMoments(P, bands[1].kLo, bands[1].kHi, 48, 32).m0, 1e-6));
     // Whitecaps follow the wind. The share of the sea they cover at this wind speed (Monahan and O'Muircheartaigh's
     // fit, scaled by the sea's development) picks the fold measure at which foam starts: the held fold measure is
     // close to normal in its upper tail, with a mean and spread that scale with the foam-making bands' slope.
@@ -299,6 +309,20 @@ export async function makeOcean(world, options = {}) {
     }
     return r;
   };
+  // the height of the wind sea alone (the second band, waves a few to thirty metres long) at a point, from its strongest
+  // waves: cheap, for the spray a crest throws up a body's flank
+  const windSeaAt = (x, z) => {
+    if (wavesDirty || !longWaves.length) waveSum(x, z, scratch);
+    const set = longWaves[1] ?? longWaves[0];
+    const { taps, norm } = latticeAt(x, z, set.band);
+    let h = 0;
+    for (const tap of taps) {
+      if (tap.w < 1e-4) continue;
+      const ox = x + tap.ox * set.band.L, oz = z + tap.oz * set.band.L, weight = tap.w * norm;
+      for (const w of set.waves) { const th = w.kx * ox + w.kz * oz - w.w * now; h += weight * 2 * (w.re * Math.cos(th) - w.im * Math.sin(th)); }
+    }
+    return h;
+  };
 
   // ---- the layers' sources ----------------------------------------------------------------------------------------------
   // the island's ground, sampled over the square its heightfield covers (island.meta: x0, z0, side; or x_min, z_min,
@@ -337,11 +361,14 @@ export async function makeOcean(world, options = {}) {
   //     that stretch: the hollow it leaves, a front of white water converging on it, a low boil where the front
   //     meets, the hollow's rebound and the rings it sends out, foam left behind (closeOver, below);
   //   - the flesh itself, out of the water or through its surface, as capsules (flesh.js): what shades the sea, is
-  //     mirrored in it and hides the sky from it, the wash along flesh that lies in the water and the dent it presses
-  //     into the local layer (its furrow, bow wave and wake, and the surface closing when it lifts), the rings where
+  //     mirrored in it and hides the sky from it, the wash along flesh that lies in the water and the pressure it puts
+  //     on the local layer (its bow wave, trough and wake, and the surface closing when it lifts), the rings where
   //     its water still drips. Flesh whose underside has lain in the sea is wet below even if its middle never went
-  //     under, and pours when it lifts; lying in the water it throws water up where it comes down on the sea or
-  //     ploughs through it; and each time an arm's end comes down on the water it sends out a ring.
+  //     under, and pours when it lifts, and the sea closes white along where it lay; lying in the water it throws
+  //     water up where it comes down on the sea or ploughs through it, and where a crest of the wind sea runs up its
+  //     weather flank; and each time an arm's end comes down on the water it sends out a ring. Flesh lying along the
+  //     sea meets it by its top and its underside, not as a body standing through the surface: it wears no collar and
+  //     throws no rings of its own, and the sea closes over it only when its back has gone under.
   // (drain: the seconds over which what a joint carries runs off; dry: the share left when it has stopped pouring, so a
   // pour ends about three seconds after its stretch comes out instead of thinning for ever: on flesh metres thick, even
   // a few hundredths of the first rush is still a visible stream; together: joints that went under within this many
@@ -351,8 +378,10 @@ export async function makeOcean(world, options = {}) {
   // throws up along itself as it lies in the water and moves)
   // (run: a joint that went under within this many seconds of the one beside it is the same run of closing)
   // (drips: the seconds over which flesh out of the sea goes on dripping once its pour has run out, for the rings its
-  // drips make on the sea)
-  const WET = { soak: 1.0, drain: 1.4, dry: 0.12, pour: 12, fling: 70, foot: 34, ring: 110, plough: 18, out: 0.25, under: -0.25, together: 0.6, run: 2.5, drips: 5 };
+  // drips make on the sea; they stop when it has drained, about eight seconds out)
+  // (slap: pieces of spray a second a stretch seven metres long throws up its weather flank when a crest runs up it;
+  // lifted: seconds flesh must have lain in the sea for the sea to close over where it lay when it lifts out)
+  const WET = { soak: 1.0, drain: 1.4, dry: 0.12, pour: 6, fling: 70, foot: 34, ring: 110, plough: 18, slap: 60, out: 0.25, under: -0.25, together: 0.6, run: 2.5, drips: 5, lifted: 0.8 };
   // The sea closing over a stretch of flesh (from a to b on the surface, `radius` thick, going down at `down` m/s)
   // that has just gone under. Water falls into the hollow from all round in about the time a body falls its radius,
   // so a thick arm's base closes slowly and heavily and its tip with a plop. The local layer makes the hollow, the
@@ -365,6 +394,15 @@ export async function makeOcean(world, options = {}) {
       a, b, push: { height: -Math.min(2.4, 0.14 * reach + 0.06 * down), radius: 0.8 * reach, rim: 0, foam: 0.05 },
       crest: 0.9, life: 6.5, close: { radius: reach, seconds, strength: 0.4 + 0.6 * size },
     });
+    if (made) closings.push({ a, b, reach, seconds, size, age: 0, length: Math.hypot(b[0] - a[0], b[1] - a[1]) });
+  };
+  // The sea closing where flesh that lay in it has lifted out (from a to b, its waterline `half` metres either side of
+  // that line): the water held down under it comes back up by itself (the local layer's pressure is let go); what is
+  // added here is the white water rushing in from both sides and meeting along the line, and the boil where it meets.
+  const closeBehind = (a, b, half) => {
+    const reach = half * 1.1 + 0.8, seconds = Math.min(1.4, Math.max(0.5, 0.4 * Math.sqrt(reach)));
+    const size = Math.min(1, half / 6);
+    const made = local.stir({ a, b, crest: 0.9, life: 6, close: { radius: reach, seconds, strength: 0.35 + 0.5 * size } });
     if (made) closings.push({ a, b, reach, seconds, size, age: 0, length: Math.hypot(b[0] - a[0], b[1] - a[1]) });
   };
   const closingSpray = (emit, dt) => {
@@ -399,12 +437,16 @@ export async function makeOcean(world, options = {}) {
         at: new Float32Array(n * 2), when: new Float32Array(n).fill(-1e9), clock: 0,
         radius: new Float32Array(n), vel: new Float32Array(n * 3), wet: new Float32Array(n), drip: new Float32Array(n),
         low: new Float32Array(n).fill(1), lowOut: new Float32Array(n), endDown: true, endAt: -1e9,
+        // how level the arm lies at each joint (1 along the water .. 0 standing); seconds its underside has lain in
+        // the sea; when it last lifted out after lying there, and whether the sea has closed behind it since
+        lies: new Float32Array(n), inSea: new Float32Array(n), liftAt: new Float32Array(n).fill(-1e9), closed: new Uint8Array(n).fill(1),
+        gone: new Float32Array(n * 3),                     // where it lay (x, z) and its waterline's half-width then
       };
     });
     const drained = (seconds) => Math.max(0, Math.exp(-seconds / WET.drain) - WET.dry) / (1 - WET.dry);
-    // (flesh that has been in the sea goes on dripping long after its pour has run out: what the sea's drip rings take,
-    // a third of the first rush after five seconds, a twentieth after fifteen)
-    const dripping = (seconds) => Math.exp(-seconds / WET.drips);
+    // (flesh that has been in the sea goes on dripping after its pour has run out: what the sea's drip rings take, a
+    // third of the first rush after five seconds, and none once it has drained, about eight seconds out)
+    const dripping = (seconds) => Math.max(0, Math.exp(-seconds / WET.drips) - 0.2) / 0.8;
     // (the flesh radius at a joint as modelled, times the joint's size now: an arm's end may be drawn in fine)
     const radiusAt = (arm, k, u = 0) => { const s0 = arm.size?.[k] ?? 1, s1 = arm.size?.[k + 1] ?? s0, r0 = arm.radius?.[k], r1 = arm.radius?.[k + 1] ?? r0; return (r0 !== undefined ? r0 * s0 + (r1 * s1 - r0 * s0) * u : 0.018) * scale; };
     const one = (list, dt, emit, arm, j) => {
@@ -419,9 +461,18 @@ export async function makeOcean(world, options = {}) {
       // the joints' wetness, and which of them went under this step (after being out a while)
       let went = 0;
       S.clock += dt;
+      for (let k = 0; k < n; k++) S.radius[k] = radiusAt(arm, k);
+      // (how level the arm lies at each joint, from its neighbours: level under a rise of a quarter, standing over half)
       for (let k = 0; k < n; k++) {
-        const y = pts[k * 3 + 1];
-        S.radius[k] = radiusAt(arm, k);
+        const a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1);
+        const rise = Math.abs(pts[b * 3 + 1] - pts[a * 3 + 1]) / (Math.hypot(pts[b * 3] - pts[a * 3], pts[b * 3 + 1] - pts[a * 3 + 1], pts[b * 3 + 2] - pts[a * 3 + 2]) || 1);
+        const u = Math.min(1, Math.max(0, (rise - 0.25) / 0.25));
+        S.lies[k] = 1 - u * u * (3 - 2 * u);
+      }
+      for (let k = 0; k < n; k++) {
+        // (flesh standing through the surface is in or out of the sea by its middle line; flesh lying along it by its
+        // top: lying awash it is out of the sea, and the sea closes over it only once its back has gone under)
+        const y = pts[k * 3 + 1] + S.radius[k] * S.lies[k];
         S.went[k] = 0;
         if (y > WET.out && !S.up[k]) { S.up[k] = 1; S.soaked[k] = S.under[k]; S.out[k] = 0; }
         else if (y < WET.under && S.up[k]) {
@@ -434,6 +485,15 @@ export async function makeOcean(world, options = {}) {
         const dip = dipped(k);
         if (dip > 0.03) { S.low[k] = Math.max(S.low[k] * Math.exp(-dt / 2.5), Math.min(1, dip * 2.4)); S.lowOut[k] = 0; }
         else S.lowOut[k] = Math.min(30, S.lowOut[k] + dt);
+        // (lying flesh whose underside has lain in the sea a while and has just come out of it: the sea closes there)
+        if (dip > 0.04 && S.lies[k] > 0.5) {
+          S.inSea[k] += dt;
+          const y0 = pts[k * 3 + 1], r = S.radius[k];
+          S.gone[k * 3] = pts[k * 3]; S.gone[k * 3 + 1] = pts[k * 3 + 2]; S.gone[k * 3 + 2] = Math.sqrt(Math.max(r * r - y0 * y0, 0.25 * r * r));
+        } else if (dip < 0.015) {
+          if (S.inSea[k] > WET.lifted && S.up[k]) { S.liftAt[k] = S.clock; S.closed[k] = 0; }
+          S.inSea[k] = 0;
+        }
         // (a joint's speed for the water: a pose that jumps is not a motion)
         const v = vel(k), speed = Math.hypot(...v), held = speed > 60 ? 0 : 1;
         S.vel[k * 3] = v[0] * held; S.vel[k * 3 + 1] = v[1] * held; S.vel[k * 3 + 2] = v[2] * held;
@@ -467,6 +527,20 @@ export async function makeOcean(world, options = {}) {
         const end = (i, beside) => (beside >= 0 && beside < n && !S.up[beside] && S.clock - S.when[beside] < WET.run
           ? [S.at[beside * 2], S.at[beside * 2 + 1]] : [pts[i * 3], pts[i * 3 + 2]]);
         if (fast < 60) closeOver(end(a, a - 1), end(b, b + 1), radius, down);
+      }
+      // the sea closes where a stretch that lay in it has lifted out, once the joints coming out with it are out too (a
+      // quarter of a second after the last of them): joints that came out within moments of each other are one stretch,
+      // closed over in pieces of up to four joints, from where they lay
+      if (emit && dt > 0) for (let k = 0; k < n; k++) {
+        if (S.closed[k] || S.clock - S.liftAt[k] < 0.25) continue;
+        let a = k, b = k;
+        const near = (i) => !S.closed[i] && Math.abs(S.liftAt[i] - S.liftAt[k]) < 0.6;
+        while (b < n - 1 && b - a < 3 && near(b + 1)) b++;
+        if (b - a < 3 && b < n - 1 && near(b + 1) && S.clock - S.liftAt[b + 1] < 0.25) continue;      // (the rest of it is still coming out)
+        let half = 0;
+        for (let i = a; i <= b; i++) { half += S.gone[i * 3 + 2] / (b - a + 1); S.closed[i] = 1; }
+        const from = [S.gone[a * 3], S.gone[a * 3 + 1]], to = b > a ? [S.gone[b * 3], S.gone[b * 3 + 1]] : from;
+        closeBehind(from, to, half);
       }
       const wet = (k) => (S.up[k] ? Math.max(Math.min(1, S.soaked[k] / WET.soak) * drained(S.out[k]), S.low[k] * drained(S.lowOut[k])) : 1);
       for (let k = 0; k < n; k++) {
@@ -510,6 +584,25 @@ export async function makeOcean(world, options = {}) {
               up: Math.min(5, 1.2 + 0.12 * sweep + 0.3 * down), rate: WET.plough * (long / 7) * Math.min(1, dip * 4) * go,
             });
           }
+          // a crest of the wind sea running up its weather flank (thrown back off it, it stands higher there: local.js)
+          // throws white water up the flank, which falls back into the sea beside it
+          if (long > 1e-3 && 0.5 * (S.lies[k] + S.lies[k + 1]) > 0.5) {
+            const wa = U.windAlong.value, ax = hx / long, az = hz / long, along = -(wa.x * ax + wa.y * az);
+            const ix = -wa.x - ax * along, iz = -wa.y - az * along, side = Math.hypot(ix, iz);
+            const r = 0.5 * (S.radius[k] + S.radius[k + 1]), y = 0.5 * (pts[k * 3 + 1] + pts[k * 3 + 4]);
+            const half = Math.sqrt(Math.max(r * r - y * y, 0.25 * r * r)), deep = Math.min(1, Math.max(0, (r - y) / 3));
+            if (side > 0.1) {
+              const nx = ix / side, nz = iz / side, mx = 0.5 * (pts[k * 3] + pts[k * 3 + 3]) + nx * half, mz = 0.5 * (pts[k * 3 + 2] + pts[k * 3 + 5]) + nz * half;
+              const back = local.K.reflect.value * Math.min(1, side * 3) * deep;
+              const climb = (1 + back) * windSeaAt(mx, mz) / Math.max(2.2 * U.windSeaHeight.value, 0.05) - 0.35;
+              if (climb > 0) {
+                emit.push({
+                  kind: 'slap', a: [pts[k * 3] + nx * half, pts[k * 3 + 2] + nz * half], b: [pts[k * 3 + 3] + nx * half, pts[k * 3 + 5] + nz * half],
+                  n: [nx, nz], up: 1.5 + 5 * Math.min(1, climb), rate: WET.slap * (long / 7) * side * deep * Math.min(1, climb * 2), life: 0.5,
+                });
+              }
+            }
+          }
         }
         if (emit && (y0 > 0 || y1 > 0)) {
           // a stretch out of the water (clipped at the surface) pours off what it carries: beside its curtains, the
@@ -524,14 +617,20 @@ export async function makeOcean(world, options = {}) {
           const ra = radiusAt(arm, k, u0), rb = radiusAt(arm, k, u1), v0 = vel(k), v1 = vel(k + 1);
           const v = [0, 1, 2].map((c) => 0.5 * (v0[c] + v1[c])), amount = w * length * (ra + rb) / 14;
           if (Math.hypot(...v0) < 40) {
-            // (flesh that lies in the water has no air under it for mist to hang in)
-            const clear = Math.min(1, Math.max(0, (0.5 * (a[1] + b[1]) - 0.5 * (ra + rb)) / 2 + 0.5));
+            // (mist is what a curtain sheds when it has fallen far enough to tear: none from flesh whose underside is
+            // under three metres over the sea, all of it from nine; from flesh low over the water it hung round the arm
+            // as a veil over the skin)
+            const clear = Math.min(1, Math.max(0, (0.5 * (a[1] + b[1]) - 0.5 * (ra + rb) - 3) / 6));
             // (the mist is the curtain's: flesh sweeping across the water faster than 5 to 11 m/s hangs no curtain
             // (sheets.js), so it sheds no curtain's mist either; alone under the arm it read as a patch of fog)
             const across = Math.hypot(v[0], v[2]), calm = 1 - Math.min(1, Math.max(0, (across - 5) / 6)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, (across - 5) / 6)));
             if (WET.pour * amount * clear * calm > 1) emit.push({ kind: 'pour', a, b, ra, rb, v, rate: WET.pour * amount * clear * calm });
-            // (flesh moving fast throws its water off: no curtain hangs from it)
-            const thrown = WET.fling * amount * Math.min(1, Math.max(0, (Math.hypot(...v) - 12) / 12));
+            // (flesh moving fast throws its water off: no curtain hangs from it. Rising counts for a third: flesh
+            // lifting out of the sea carries its water up with it and lets it fall as a sheet, the curtains'; and flesh
+            // lying in the sea pushes the water, it does not throw it)
+            const flung = Math.hypot(v[0], v[2], Math.min(v[1], 0) + 0.35 * Math.max(v[1], 0));
+            const lies = Math.min(1, 0.5 * (dipped(k) + dipped(k + 1)) / 0.05);
+            const thrown = WET.fling * amount * Math.min(1, Math.max(0, (flung - 12) / 12)) * (1 - lies);
             if (thrown > 1) emit.push({ kind: 'fling', a, b, ra, rb, v, rate: thrown });
             const high = Math.max(0, 0.5 * (a[1] + b[1]) - 0.5 * (ra + rb)), fall = Math.sqrt(2 * high / 9.81);
             const out = Math.min(S.out[k], S.out[k + 1]), level = Math.hypot(b[0] - a[0], b[2] - a[2]) / (length || 1);
@@ -544,6 +643,9 @@ export async function makeOcean(world, options = {}) {
           }
         }
         if ((y0 < 0) === (y1 < 0)) continue;
+        // (flesh lying along the water crosses its surface along its length: the sea meets it through flesh.js and the
+        // local layer's pressure, not as a body standing through the surface with a collar and rings)
+        if (0.5 * (S.lies[k] + S.lies[k + 1]) > 0.5) continue;
         const u = y0 / (y0 - y1), at = (P, c) => P[k * 3 + c] + (P[k * 3 + 3 + c] - P[k * 3 + c]) * u;
         const x = at(pts, 0), z = at(pts, 2);
         const dx = pts[k * 3 + 3] - pts[k * 3], dy = y1 - y0, dz = pts[k * 3 + 5] - pts[k * 3 + 2];

@@ -14,7 +14,8 @@
 // fall with a share of the speed the flesh gave it. The points let go at one moment are a row; successive rows,
 // joined, are the curtain: where the arm has moved since, the curtain trails behind it, and when it stops pouring
 // the last of the water falls away from it. Where the flesh threw neighbouring points metres apart the water is
-// torn and nothing is drawn; flesh that moves fast lets go of no curtain (it throws spray: spray.js, `fling`), nor
+// torn and nothing is drawn; flesh that moves fast across or down lets go of no curtain (it throws spray: spray.js,
+// `fling`; flesh lifting out of the sea carries its water up and lets it fall as a curtain), nor
 // does flesh sweeping across the water; and a curtain is drawn only where its rows hang clear of one another, its
 // rows and streams cross, and its streams fall steeply: elsewhere its water is drops, not a sheet. Near the animal's
 // arms it thins out instead of being cut off by the skin.
@@ -103,7 +104,10 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     // how much leaves: none from a column (water runs down it into the sea), from the waterline, from a fine tip, or
     // from flesh that is moving fast (a coil whipping out throws its water off as spray: no curtain can hang from it)
     const above = lip.y.sub(seaAt(lip.xz));
-    const moving = length(mix(B1.xyz, B2.xyz, f));
+    // (rising counts for a third: flesh lifting out of the sea carries its water up with it, and the water falls from
+    // it as a sheet; it is thrown off only by flesh moving fast across or down)
+    const vf = mix(B1.xyz, B2.xyz, f).toVar();
+    const moving = length(vec3(vf.x, min(vf.y, 0).add(max(vf.y, 0).mul(0.35)), vf.z));
     // (water carried sideways by flesh sweeping across the sea leaves it as a nearly level sheet that tears into spray
     // at once: seen from above it was a stack of thin white lines. A curtain hangs only from flesh moving across the
     // water slower than 5 to 11 m/s; rising or sinking does not count)
