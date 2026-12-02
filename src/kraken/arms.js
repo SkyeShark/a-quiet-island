@@ -243,19 +243,30 @@ function bendsOf(path) {
   return path.bends;
 }
 
-// Move a drawn path's samples past arc length `from`: move(arc, point) shifts each in place (arc: where the sample
-// was along the path). The aboral side is carried on from `from` along the new line without twist. The samples are no
-// longer evenly spaced along it: a chain laid on it by chords (layArm) only asks that they are near enough.
-export function reshape(path, from, move) {
+// Move a drawn path's samples past arc length `from`: move(arc, point, side) shifts each in place (arc: where the
+// sample was along the path). `carried` true: the aboral side is carried on from `from` along the new line (at each
+// sample, what of the side before it stands across the new direction). `carried` false: each sample keeps its own
+// side, which move() may turn (toward the side another path has there, say), made square to the new line: for a move
+// that folds the line back on itself, where a side carried along it would spin about it as the fold sharpens. The
+// samples are no longer evenly spaced along the line: a chain laid on it by chords (layArm) only asks that they are
+// near enough.
+export function reshape(path, from, move, carried = true) {
   const { P, N, ds } = path, i0 = Math.max(1, Math.min(P.length - 1, Math.ceil(from / ds)));
   const a = new V3(), b = new V3(), q = new Q4();
   a.subVectors(P[i0], P[i0 - 1]).normalize();
-  for (let i = i0; i < P.length; i++) move(i * ds, P[i]);
+  for (let i = i0; i < P.length; i++) move(i * ds, P[i], N[i]);
   for (let i = i0; i < P.length; i++) {
-    if (b.subVectors(P[i], P[i - 1]).lengthSq() < 1e-16) { N[i].copy(N[i - 1]); continue; }
+    if (b.subVectors(P[i], P[i - 1]).lengthSq() < 1e-16) { if (carried) N[i].copy(N[i - 1]); continue; }
     b.normalize();
-    N[i].copy(N[i - 1]).applyQuaternion(q.setFromUnitVectors(a, b));
-    N[i].addScaledVector(b, -N[i].dot(b)).normalize();
+    if (carried) {
+      N[i].copy(N[i - 1]).addScaledVector(b, -N[i - 1].dot(b));
+      // (the side before lies along the new direction: there it is turned as the line turns)
+      if (N[i].lengthSq() < 0.04) { N[i].copy(N[i - 1]).applyQuaternion(q.setFromUnitVectors(a, b)); N[i].addScaledVector(b, -N[i].dot(b)); }
+    } else {
+      const own = N[i].dot(b);
+      if (1 - own * own > 0.04) N[i].addScaledVector(b, -own);   // (left as it is where it lies along the line)
+    }
+    N[i].normalize();
     a.copy(b);
   }
   path.bends = null;
@@ -275,8 +286,9 @@ export function sample(path, s, outP, outN) {
 // The chain laid along the path at its own bone lengths: { first, bends[], scales } (quaternions; bends[k] takes chord
 // frame k to chord frame k + 1, written in frame k's axes). scales: one number per joint (or null: the file's sizes);
 // a scaled bone spans that much less of the path.
-// deep { height(point), from, to }: where the path lies lower than `from` (by height()) a bone takes its own length of
-// the path instead of a chord of it, the two rules meeting between `from` and `to`. A chord across a fold tighter than
+// deep { height(point), from, to, chord(s) }: where the path lies lower than `from` (by height()) a bone takes its own
+// length of the path instead of a chord of it, the two rules meeting between `from` and `to`; chord(s), if given, says
+// the same by the arc length s along the path (1: a chord, 0: its own length), and the lesser of the two holds. A chord across a fold tighter than
 // the bone is long skips from one side of the fold to the other as the fold moves, and the whole arm beyond it jumps
 // along itself: an arm whose slack is folded away under the sea is laid so, its fold never showing.
 export function layArm(arm, path, scales = null, deep = null) {
@@ -287,7 +299,8 @@ export function layArm(arm, path, scales = null, deep = null) {
   let s = 0;
   for (let k = 0; k < arm.n - 1; k++) {
     const len = arm.len[k] * (scales ? scales[k] : 1);
-    const low = deep ? Math.min(1, Math.max(0, (deep.height(sample(path, s + len, b)) - deep.from) / (deep.to - deep.from))) : 1;
+    let low = deep ? Math.min(1, Math.max(0, (deep.height(sample(path, s + len, b)) - deep.from) / (deep.to - deep.from))) : 1;
+    if (deep && deep.chord) low = Math.min(low, deep.chord(s));
     let s1 = s + len;
     if (low > 0) {
       // the next joint: the first point of the path one bone length from this joint (a chord, so tight coils keep
@@ -384,7 +397,7 @@ export function mixPose(arm, A, B, w, out = { first: new Q4(), bends: A.bends.ma
 // write a pose to the arm's bones. `parentQ`: the rotation of the root joint's parent in the creature's space.
 // `wave(k, u, q)` may turn bend k (u its place along the arm) before it is used: the life in a held pose.
 // `lean` { from, over, q }: the arm past joint `from` turned by q (in the creature's space), the turn coming in over
-// `over` joints: how a standing arm leans toward a point.
+// `over` joints: how a standing arm leans toward a point. `from` may lie between two joints.
 const _id = new Q4(), _lean = new Q4();
 export function applyPose(arm, pose, parentQ, wave = null, lean = null) {
   const sc = pose.scales;
@@ -398,7 +411,7 @@ export function applyPose(arm, pose, parentQ, wave = null, lean = null) {
       _f.multiply(_q);
     }
     _qa.copy(_f);
-    if (lean && k >= lean.from) _qa.premultiply(_lean.copy(_id).slerp(lean.q, Math.min(1, (k - lean.from + 1) / lean.over)));
+    if (lean && k - lean.from + 1 > 0) _qa.premultiply(_lean.copy(_id).slerp(lean.q, Math.min(1, (k - lean.from + 1) / lean.over)));
     _qa.multiply(arm.chordQ[k]);                           // this bone's rotation in the creature's space
     arm.bones[k].quaternion.copy(_qp).invert().multiply(_qa);
     _qp.copy(_qa);

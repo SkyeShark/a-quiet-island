@@ -7,7 +7,7 @@
 //   input.view    what looking and zooming have asked for since it was last read: dx, dy (the drag, in frame widths
 //                 and heights, y down), dz (the zoom as a factor), zx, zy (where on the frame the zoom is aimed), and
 //                 busy (fingers are looking or zooming now). The director takes the amounts and sets them back.
-const HOLD_MS = 220, SLOP_PX = 9;
+const HOLD_MS = 140, SLOP_PX = 9;   // a press held still this long holds the sea; a drag moves further than SLOP_PX first
 
 export function makeInput(canvas) {
   const state = { down: false, x: 0, y: 0 };

@@ -9,8 +9,11 @@ A small island of red granite rests on an open northern sea, Scots pines and bir
 your own clock. Left alone it is a quiet shot: a slow circle round the island, the swell, a fiddle over a drone.
 The island is the back of a kraken asleep just under the surface, and two rocks off its bow are its eyes. Touch it,
 and colour runs through the rock; on the note the music has kept back all through the sleep, an eye opens at the
-waterline and the head lifts; arms rise out of the sea around the island. Hold a finger on the sea and it reaches
-for you. Let go, and it settles back to sleep.
+waterline and the head lifts; arms rise out of the sea around the island. Hold a finger on the sea and an arm
+reaches for it, lying out low over the water and curling where you hold. Let go, and it settles back to sleep.
+
+**Touch:** a tap wakes it; a finger held still on the sea is held by an arm; a drag looks around; a pinch or the
+wheel zooms in. Left alone for a few seconds, the camera goes back to its shot.
 
 ## What a short form playable is
 
@@ -36,19 +39,23 @@ Every part comes from an open-source project of ours, running live in the page o
   own colour. Two more layers know the bodies in it. Over the bottom (the island's rock, the animal's head and back)
   the waves feel the depth and die on the shore, the shallows take the colour of what is under them, and broken foam
   laces the waterline after each surge. A small sea of its own round the animal gives every arm a collar, a wake and
-  the heave of what rises or sinks. And water pours white off whatever comes out of the sea (GPU spray particles,
-  after the engine's shallow-water spray). At night the animal's lights pool on the water.
-- **The island** was made with the terrain tool of eidoverse-video's Blender edition: its coast, erosion and
-  breakup stages shaped the granite; its scan-based surface material, shore zonation and masks came out with the
-  meshes (`src/island/`).
+  the heave of what rises or sinks, and closes over an arm as it goes under. Water runs off whatever comes out of
+  the sea as curtains that thin into ropes and drops, and spray is cut from photographs of real white water (CC0),
+  lit by the piece's own sun. A fingertip on the sea sends out rings, the deep-water answer to a short press. At
+  night the animal's lights pool on the water.
+- **The island** was made with the terrain tool of eidoverse-video's Blender edition, through its own stages: a
+  tilted block raised and crept, a coast cut into it, the granite broken along its joints. Its scan-based surface
+  material, shore zonation, boulders, pools and masks came out of the tool with the meshes, and the page's material
+  is checked against the tool's own render from the same camera, hour and sun (`src/island/`).
 - **The trees** are grown by [SeedThree](https://github.com/SkyeShark/SeedThree) and shaped through its own controls:
   Scots pines, a few Norway spruces in the hollows, birches, rowan and alder, and juniper, crowberry and bilberry
   closing the heath. They are baked once with SeedThree's tools into the files the page loads, drawn with its card
   material, impostors and wind, and planted where the terrain tool left soil (`src/forest/`).
 - **The kraken** is the octopus of eidoverse-video's creature creator (`eidoverse/bestiary`), loaded through its
-  own runtime at 450 times life size. `src/kraken/` poses its arms through their rise and their reach, gives it an
-  eye with a slit pupil that follows the light, turrets that are rock while it sleeps, small movements in its sleep,
-  and lights in its skin at night.
+  own runtime at 450 times life size. `src/kraken/` moves its arms: their rise, their sway while they stand, and the
+  reach, where a bend runs out along the arm from its base and the end, leading, curls and feels round the point.
+  It gives the animal an eye with a slit pupil that follows the light, turrets that are rock while it sleeps, small
+  movements in its sleep, and lights in its skin at night.
 - **The music** was composed for the piece (D Dorian, 6/8) and rendered with eidoverse-video's synthesis kit: an
   asleep state and an awake state of one theme, and the passages between them, joined on bar lines
   (`src/direct/score.js` plays them; the waking keeps time with the music).
@@ -56,7 +63,9 @@ Every part comes from an open-source project of ours, running live in the page o
   sea loop for each state, sample-aligned and crossfaded as the animal wakes and sleeps, and single sounds for a
   touch, the head breaking the surface, an arm coming up or going under, a bird (`src/sound/`).
 - **The direction** (`src/direct/director.js`) is the whole grammar: asleep, waking, awake, settling, and the
-  camera for each. The finishing chain (`src/post.js`) is the engine's: N8AO ambient occlusion, bloom, FXAA.
+  camera for each, composed again for a square card and a phone held upright; `src/direct/input.js` tells a tap, a
+  hold, a look and a zoom apart. The finishing chain (`src/post.js`) is the engine's: N8AO ambient occlusion, bloom,
+  FXAA. Every part's shaders are built in the background as the part loads, so nothing stops the moving picture.
 
 It needs a browser with WebGPU (Chrome or Edge, Safari 26). Sound starts with your first touch.
 

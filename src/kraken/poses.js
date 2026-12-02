@@ -2,12 +2,12 @@
 //
 //   ASLEEP   the arms gathered under the island as a draped rosette: each runs out from the crown and turns back in a
 //            slack loop, tip inward; two hang lower and roll under.
-//   RISING   a standing arm on its way up, as a run of key poses: the arm's run under the sea to below its stand, then
-//            its stem and coil as they stand (UP), let down into the sea by a depth that shrinks key by key. At the first
-//            key the whole of it hangs as a column under its stand, its top just under the surface, its end an open
-//            hook; the hooked end breaks the sea first, at the stand, and winds on into the standing coil as the column
-//            comes up under it. The run dips as deep as it must to spend the arm's length, so every key is the arm's
-//            own length.
+//   RISE     (drawn every frame while an arm comes up or goes under) a standing arm part of the way up: the arm's run
+//            under the sea to below its stand, then its stem and coil as they stand (UP), let down into the sea. Wholly
+//            down, it hangs as a column under its stand, its top just under the surface, its end an open hook; the
+//            hooked end breaks the sea first, at the stand, and winds on into the standing coil as the column comes up
+//            under it. The run dips as deep as it must to spend the arm's length, so the arm is its own length at
+//            every moment.
 //   UP       four arms standing out of the sea round the island, each breaking the surface well off the shore; the
 //            other four hang under the body.
 //   REACH    (made while a finger holds the sea, a fresh path every frame) a standing arm on its way out to a point on
@@ -20,8 +20,8 @@
 //   GATHER   (after the finger lifts) the arm drawn back to its stand, which is not the reach run backwards: it rears
 //            up from its stand in a round arch over the line it lay along, what still lies on the water is drawn in
 //            along that line, tip last, and the arch closes into the stand.
-//   TIP      (a movement in its sleep) one sleeping arm's end, drawn in fine, brought up under a point on the sea and
-//            out of the water there as a curl.
+//   TIP      (a movement in its sleep, drawn every frame of it) one sleeping arm's end, drawn in fine, brought up under
+//            a point on the sea and out of the water there as a curl.
 //
 // Paths are drawn in the world's frame (y up, the sea at y = 0, the animal's middle at the origin, the animal facing
 // +z) and handed to the chains in the creature's own space through a frame. Asleep the animal lies as it rests; the
@@ -91,12 +91,11 @@ export const ISLAND = { middle: [0, -38], half: [49, 59], margin: 16 };
 // far off (an arm 16 m thick within 60 m of the eyes hid their lower half from the wide shot).
 export const HEAD = { at: [0, 31], radius: 50 };
 
-// How many key poses a standing arm rises through (RISING above), the first all under the sea, the last its stand,
-// and how far round its end is turned at the first (a share of a full turn): an open hook, a little under half a turn
-// whatever the arm's standing coil (less, and a long end lies out as a low arch that breaks the sea far from its stand;
-// a full turn breaks it as a ring).
-export const RISE_KEYS = 10;
-const RISE_HOOK = 0.45;
+// A rise (RISE above): how far round a standing arm's end is turned while it is wholly down (a share of a full turn):
+// an open hook, a little under half a turn whatever the arm's standing coil (less, and a long end lies out as a low
+// arch that breaks the sea far from its stand; a full turn breaks it as a ring); and how far under the sea its top
+// is then (metres).
+const RISE_HOOK = 0.45, RISE_CLEAR = 9;
 
 // A reach (REACH above), metres: the arm's last `over` joints are drawn in to `end` of their size at the tip (a finer
 // end, which can wind tighter than the file's 8.7 m bones allow at full size); `curl` of that end goes round the point
@@ -114,16 +113,16 @@ const REACH = { end: 0.55, over: 11, curl: 74, hook: 28, feel: 66, radius: [22, 
 // it passes through `arch` ([share of the way to the foot, share of its height]: steep by the stand, its crest
 // before half way); the arm is taken as lying again from `land` metres past the foot; over close[0] .. close[1] of
 // the gathering the arch closes into the stand, the tip `late` of that time behind the base; over turn[0] .. turn[1]
-// the arm's base turns from lying back to the way it comes up to stand.
-const GATHER = { rear: 0.62, foot: [0.7, 56], top: 0.86, arch: [[0.18, 0.78], [0.45, 1], [0.72, 0.55]], land: 14, close: [0.42, 1.0], late: 0.3, turn: [0.45, 0.9] };
+// the arm's base turns from lying back to the way it comes up to stand; over the first `leave` of it the arm's line
+// over the water goes from the line it lay along to the arch's.
+const GATHER = { rear: 0.62, foot: [0.7, 56], top: 0.86, arch: [[0.18, 0.78], [0.45, 1], [0.72, 0.55]], land: 14, close: [0.42, 1.0], late: 0.3, turn: [0.45, 0.9], leave: 0.12 };
 
 // A tip in its sleep (TIP above): its last `flat` joints drawn in to `end` of their size, the change coming in over
 // the `over` joints before them (under the sea): what comes up is a fine end 3.5 m thick at the water, where the arm
 // as modelled is 7 m thick that far from its tip. `curl` metres of that end stand out of the sea on a stem `stem`
 // metres high, rolled toward its suckers with a radius from radius[0] to radius[1] (the stem is taller than the roll's
-// radius, so the roll hangs clear of the water); it rises through `keys` poses, its top `clear` metres under the sea
-// at the first.
-const TIP = { end: 0.42, over: 4, flat: 11, stem: 8.5, curl: 26, radius: [7, 4.6], clear: 3, keys: 5 };
+// radius, so the roll hangs clear of the water); wholly down, its top is `clear` metres under the sea.
+const TIP = { end: 0.42, over: 4, flat: 11, stem: 8.5, curl: 26, radius: [7, 4.6], clear: 3 };
 
 // A chain spans a curve by chords, so it uses a little more of the path than its own length: every path runs on
 // straight for this share of the arm past its end, and the last joints never run out of path.
@@ -205,20 +204,30 @@ export function keepOutShore(heightAt, at = ISLAND.middle, { level = 0, margin =
 }
 
 // frames: { rest, awake }, each { scale, toWorld(creaturePoint), toCreature(worldPoint) }; island: ISLAND's form;
-// pause: an async function called between the heavier pieces (the standing arms' key poses are some hundreds of paths:
-// a page that is already drawing gives its frames a turn there), or none.
-// Resolves to every arm's poses (rising: RISE_KEYS key poses for a standing arm, null for one that hangs), the standing
-// arms' places, plan(j, target): where arm j would lie to reach a point, reachCost(j, target): how far it would have
-// to go, reachPath(j, plan, o) and gatherPath(j, plan, lay, o): the arm at one moment of its reach and of its being
-// gathered in, tip(j, target): a sleeping arm's end brought up there, and the keep-out (setKeep replaces it, e.g. with
-// keepOutShore once the island's ground is known).
+// pause: an async function called between the heavier pieces (a page that is already drawing gives its frames a turn
+// there), or none.
+// Resolves to every arm's poses (asleep; up: on its stand, or hanging; low: a standing arm wholly down under its
+// stand, null for one that hangs), the standing arms' places, risePath(j, s, wound): a standing arm part of the way
+// up, plan(j, target): where arm j would lie to reach a point, reachCost(j, target): how far it would have to go,
+// reachPath(j, plan, o) and gatherPath(j, plan, lay, o): the arm at one moment of its reach and of its being
+// gathered in, tipPlan(j, target, o) and tipPath(plan, o): a sleeping arm's end brought up there, and the keep-out
+// (setKeep replaces it, e.g. with keepOutShore once the island's ground is known).
 export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
   const S = frames.rest.scale, K = S / 300;                // K: the ASLEEP table's metres to this animal's
   let keep = keepOut(island), awakeKeep = roundHead(keep);  // the island's line, and the same carried round the head
-  const asleep = [], up = [], rising = [], stand = [];
+  const asleep = [], up = [], low = [], stand = [];
   // the world's up and the sea's level in the creature's space, as the body stands awake
   const seaC = frames.awake.toCreature(new V3()), upC = frames.awake.toCreature(new V3(0, 1, 0)).sub(seaC).normalize();
   const heightC = (c) => (c.x - seaC.x) * upC.x + (c.y - seaC.y) * upC.y + (c.z - seaC.z) * upC.z;
+  // where a drawn path first breaks the sea past its first few samples, counted in samples: between the two samples
+  // on either side of the surface, by their heights, so that it moves on smoothly as the path moves (counted whole,
+  // it hopped a sample at a time, and whatever is placed from it with it: the arm's end jittered back and forth)
+  const breaksAt = (P) => {
+    const i = P.findIndex((c, k) => k > 8 && heightC(c) >= 0);
+    if (i < 1) return P.length - 1;
+    const h0 = heightC(P[i - 1]), h1 = heightC(P[i]);
+    return h0 < 0 && h1 > h0 ? i - 1 - h0 / (h1 - h0) : i;
+  };
   // a standing arm folds its slack away deep under the sea: there it is laid by its own length, not by chords
   // (arms.js layArm), so that the fold never makes the arm above it jump as it pays out or draws in
   const deep = { height: heightC, from: -45 / S, to: -20 / S };
@@ -243,7 +252,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     const U = UP[arm.name];
     if (!U) {
       const h = hang(A, A.up?.lift ?? HANG.lift, A.up?.turns ?? HANG.coilTurns * A.coil.turns);
-      up.push(h); rising.push(null); stand.push(null);
+      up.push(h); low.push(null); stand.push(null);
       if (pause) await pause();
       continue;
     }
@@ -285,24 +294,12 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     const u = standAt(0, U.coil);
     up.push(u.pose);
     if (pause) await pause();
-    // RISING: the same let down, from wholly under the sea (its top `clear` metres under the surface) to the stand.
-    // While it is low its end is an open hook (RISE_HOOK of a turn, no counter-turn at the tip): what breaks the sea is
-    // a curled end nodding up out of it, never a closed ring lying on it; the hook winds on into the standing coil as
-    // the column comes up. An opened coil stands taller than the wound one, so each key is let down by its own height
-    // (the coil is the same length at every key: only its bending differs)
-    const clear = 9;
+    // what a rise takes from the stand (risePath below): how high the arm's top stands, and how high it would stand
+    // with its end opened to the hook it has while it is down (an opened coil stands taller than the wound one)
     const top = topOf(u.path.P);
     const hook = Math.min(RISE_HOOK, U.coil.turns);
-    const keys = [];
-    for (let i = 0; i < RISE_KEYS - 1; i++) {
-      const s = i / (RISE_KEYS - 1);
-      const coil = { ...U.coil, turns: hook + (U.coil.turns - hook) * s ** 1.4, flick: (U.coil.flick ?? 0) * s };
-      const c = u.coilAt, own = topOf(pen(c.P, c.heading, c.aboral).curl(c.rest, coilOf(coil, c.rest, j + 40)).P);
-      keys.push(standAt((1 - s) * (own + clear), coil).pose);
-      if (pause) await pause();
-    }
-    keys.push(u.pose);
-    rising.push(keys);
+    const c = u.coilAt, own0 = topOf(pen(c.P, c.heading, c.aboral).curl(c.rest, coilOf({ ...U.coil, turns: hook, flick: 0 }, c.rest, j + 40)).P);
+    low.push(null);                                        // (drawn below, once the arm's stand is noted)
 
     // what a reach from this stand has to work with: the arm with its end drawn in (`scales`; `profile`: its length
     // and its flesh radius back from the tip); a run's length under the sea, taken as the chord sum of the points it
@@ -315,12 +312,42 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     // (path: the stand's own path; arcW: how far along it the arm is meant to cross the sea; under, stem: the points
     // it passes through just under the sea and above it; runMin: the metres of the arm its shallowest run keeps
     // under the sea)
-    stand.push({ name: arm.name, order: U.order, bearing: b, shore, along, P, run: u.run, above: U.above, coil: U.coil, top, drop: top + clear,
+    stand.push({ name: arm.name, order: U.order, bearing: b, shore, along, P, run: u.run, above: U.above, coil: U.coil, top, own0, hook,
       root, first, ratio, outMax, scales, profile, hand: U.hand ?? 1, path: u.path, arcW: want, under, stem, runMin: profile.length * S - outMax });
   }
 
-  // ---- reach: a standing arm toward a point on the sea (world).
   const toC = (v) => frames.awake.toCreature(v), toW = (c) => frames.awake.toWorld(c);
+
+  // ---- the rise: standing arm j at a share `s` of its way up out of the sea, drawn for that moment: { pose, path }.
+  // s 0: wholly down, its top RISE_CLEAR metres under the surface; 1: on its stand; a little past 1: risen higher
+  // than it stands (as it is for a moment when it arrives). The run under the sea goes to below its stand and dips
+  // as deep as spends what of the arm is not above it; then its stem and its coil, let down into the sea. While it
+  // is low its end is an open hook (RISE_HOOK of a turn, no counter-turn at the tip): what breaks the sea is a curled
+  // end nodding up out of it, never a closed ring lying on it. `wound` (0 .. 1; s unless given) is how far the hook
+  // has wound on into the standing coil: an end that follows a moment behind the column under it is drawn with an
+  // earlier share here. An opened coil stands taller than the wound one, so the arm is let down by the height it
+  // has as it is wound.
+  // (the run's length is taken as its points' chord sum times the stand's own ratio, as a reach takes it: at s = 1
+  // that is the stand's run exactly; between, what the run is out by goes into the coil's length, a few metres)
+  function risePath(j, s, wound = s) {
+    const st = stand[j], arm = arms[j], w = Math.min(1, Math.max(0, wound)), sc = Math.min(1, Math.max(0, s));
+    const coil = { ...st.coil, turns: st.hook + (st.coil.turns - st.hook) * w ** 1.4, flick: (st.coil.flick ?? 0) * w };
+    const drop = (1 - s) * (st.own0 + (st.top - st.own0) * sc ** 1.4 + RISE_CLEAR);
+    const d = (v) => new V3(v.x, v.y - drop, v.z);
+    const Pd = d(st.P), ud = d(st.under);
+    const runOf = (sagY) => { const sag = st.first.clone().lerp(ud, 0.45); sag.y = sagY; return [st.first, sag, ud, Pd]; };
+    const len = (sagY) => chords([st.root, ...runOf(sagY)]) * st.ratio, want = st.arcW * S;
+    let a = Math.min(st.first.y + (ud.y - st.first.y) * 0.45, -36), z = -360;
+    if (len(a) < want) { for (let it = 0; it < 18; it++) { const mid = 0.5 * (a + z); if (len(mid) < want) a = mid; else z = mid; } a = 0.5 * (a + z); }
+    const p = pen(arm.root, startOf(arm, 20), aboral0Y).through([...runOf(a), ...st.stem.map(d)].map(toC));
+    const rest = Math.max(arm.length * (1 + SPARE) - p.length, 0.02);
+    p.curl(rest, coilOf(coil, rest, j + 40));
+    return { pose: layArm(arm, p, null, deep), path: p };
+  }
+  // LOW: each standing arm wholly down (what it gathers into, unseen, from its sleeping place)
+  for (let j = 0; j < arms.length; j++) if (stand[j]) { low[j] = risePath(j, 0).pose; if (pause) await pause(); }
+
+  // ---- reach: a standing arm toward a point on the sea (world).
   for (const st of stand) {
     if (!st) continue;
     // what a reach takes from the stand: the way it is turned where it crosses the sea (its heading and its aboral
@@ -340,28 +367,38 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
   // the curl's circle, pushed out of the keep-out where it would cross it; low over the water all the way), that
   // part's length, the metres of its end left to curl, how far short of the point asked it falls, the point asked
   // as it was placed (`to`) and the run's own heading (tx, tz).
+  // place(j, x, z) gives where a point asked of arm j is taken to be (out of the keep-out, no nearer its stand than
+  // the curl needs), before the arm's length is asked.
   // `trail`: a point for each of the run's points, the nearest the stand first: where the point asked for was a
   // moment ago, a longer moment for the points nearer the stand. The run then passes through each of them as it
   // would have lain for that older point, so that an arm following a moving point trails behind its own end.
+  function place(j, x, z) {
+    const st = stand[j], P = st.P;
+    // (the curl's circle stays this far outside the line)
+    const off = REACH.radius[0] + 14;
+    const outOf = (px, pz) => {
+      if (awakeKeep.outside(px, pz) >= off) return [px, pz];
+      const b = awakeKeep.bearing(px, pz), q = awakeKeep.at(b, awakeKeep.line(b) + off);
+      return [q.x, q.z];
+    };
+    [x, z] = outOf(x, z);
+    const d = Math.hypot(x - P.x, z - P.z);
+    if (d >= REACH.near) return [x, z];
+    // too near the stand for the curl: the place that far from the stand, clear of the line, that is nearest the
+    // point (round the stand's circle: first by 48 places, then finely between the best one's neighbours). A point
+    // on the island by this arm's stand is pushed out onto the stand itself; the same way out from the stand would
+    // lead back into the line
+    const N = 48, on = (b) => [P.x + Math.sin(b) * REACH.near, P.z + Math.cos(b) * REACH.near];
+    const far = (b) => { const [qx, qz] = on(b); return Math.hypot(qx - x, qz - z) + 1e3 * Math.max(0, off - awakeKeep.outside(qx, qz)); };
+    let best = 0, bd = Infinity;
+    for (let i = 0; i < N; i++) { const f = far((i / N) * 2 * Math.PI); if (f < bd) { bd = f; best = i; } }
+    let lo = ((best - 1) / N) * 2 * Math.PI, hi = ((best + 1) / N) * 2 * Math.PI;
+    for (let it = 0; it < 12; it++) { const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (far(m1) < far(m2)) hi = m2; else lo = m1; }
+    return on(0.5 * (lo + hi));
+  }
   function plan(j, target, trail = null) {
     const st = stand[j], P = st.P, h = st.hand, R0 = REACH.radius[0];
     const radius = (fromTip) => st.profile.radius(fromTip / S) * S;             // the arm's, that far back from its tip
-    // (the curl's circle stays this far outside the line)
-    const off = R0 + 14;
-    const outOf = (x, z) => {
-      if (awakeKeep.outside(x, z) >= off) return [x, z];
-      const b = awakeKeep.bearing(x, z), q = awakeKeep.at(b, awakeKeep.line(b) + off);
-      return [q.x, q.z];
-    };
-    const place = (x, z) => {
-      [x, z] = outOf(x, z);
-      const d = Math.hypot(x - P.x, z - P.z);
-      if (d >= REACH.near) return [x, z];
-      // too near the stand for the curl: that far out the same way (straight out to sea when it is at the stand), and
-      // out of the keep-out again if that way led into it
-      const ux = d < 1e-3 ? st.shore.x : (x - P.x) / d, uz = d < 1e-3 ? st.shore.z : (z - P.z) / d;
-      return outOf(P.x + ux * REACH.near, P.z + uz * REACH.near);
-    };
     const way = (Tx, Tz) => {
       const dx = Tx - P.x, dz = Tz - P.z, d = Math.hypot(dx, dz) || 1, D = Math.max(d, R0 * 1.12);
       // the heading that arrives on the curl's circle with the point on the side the curl turns to
@@ -377,7 +414,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
       const A = new V3(P.x + tx * Lt, radius(REACH.curl) + REACH.rest, P.z + tz * Lt);
       return { pts, A, tx, tz, length: chords([P, ...pts, A]) * 1.02 };
     };
-    const [ax, az] = place(target.x, target.z);
+    const [ax, az] = place(j, target.x, target.z);
     let x = ax, z = az, w = way(x, z);
     // (the end it keeps: a hook's length for a point it can just reach, more of itself for one well beyond its reach,
     // which it does not curl round but feels toward)
@@ -387,7 +424,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
       let lo = 0, hi = 1;
       for (let it = 0; it < 8; it++) {
         const mid = 0.5 * (lo + hi);
-        const [mx, mz] = place(P.x + (ax - P.x) * mid, P.z + (az - P.z) * mid), m = way(mx, mz);
+        const [mx, mz] = place(j, P.x + (ax - P.x) * mid, P.z + (az - P.z) * mid), m = way(mx, mz);
         if (m.length + hook <= st.outMax) { lo = mid; x = mx; z = mz; w = m; } else hi = mid;
       }
     }
@@ -397,7 +434,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
       const far = Math.hypot(x - P.x, z - P.z);
       for (let i = 0; i < w.pts.length; i++) {
         const dx = trail[i].x - P.x, dz = trail[i].z - P.z, d = Math.hypot(dx, dz) || 1, k = Math.min(1, far / d);
-        const [mx, mz] = place(P.x + dx * k, P.z + dz * k);
+        const [mx, mz] = place(j, P.x + dx * k, P.z + dz * k);
         w.pts[i] = way(mx, mz).pts[i];
       }
       length = chords([P, ...w.pts, w.A]) * 1.02;
@@ -490,7 +527,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     const points = [...runUnder(st, pl, aim, under), c0, pl.pts[1], pl.pts[2], pl.pts[3], pl.A, ...endPoints(st, pl, o.end)];
     const cut = o.bend == null ? full : Math.min(full, (under + Math.max(0, o.bend)) / S);
     const p = pen(arm.root, startOf(arm, 20), aboral0Y).through(points.map(toC), { to: cut });
-    const iP = p.P.findIndex((c, i) => i > 8 && heightC(c) >= 0), level = (iP > 0 ? iP : p.P.length - 1) * p.ds;
+    const level = breaksAt(p.P) * p.ds;
     // (the roll under the sea is measured on the arm as it will lie, and comes in with the base's turn)
     const roll = pen(arm.root, startOf(arm, 20), aboral0Y).through([...runUnder(st, pl, 1, under), pl.pts[0], pl.pts[1]].map(toC), { to: under / S }).lean(upC);
     if (aim > 0) p.upright(upC, 0.3 * level, level, { amount: aim, roll });
@@ -549,22 +586,43 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     const arch = GATHER.arch.map(([f, h]) => {
       const q = toW(lain(foot * f, c)), r = st.profile.radius(Math.max(0, length - under / S - (foot * f) / S)) * S;
       q.y += high * h;
-      if (q.y < 45 && awakeKeep.outside(q.x, q.z) < r + 6) { const b = awakeKeep.bearing(q.x, q.z), e = awakeKeep.at(b, awakeKeep.line(b) + r + 6); q.x = e.x; q.z = e.z; }
+      // (kept out of the island's line while it is low; the push eases off as it rises over it, between 30 and 45 m)
+      if (q.y < 45 && awakeKeep.outside(q.x, q.z) < r + 6) {
+        const b = awakeKeep.bearing(q.x, q.z), e = awakeKeep.at(b, awakeKeep.line(b) + r + 6), w = 1 - smooth((q.y - 30) / 15);
+        q.x += (e.x - q.x) * w; q.z += (e.z - q.z) * w;
+      }
       return toC(q);
     });
     const land = [lain(foot, new V3()), lain(foot + GATHER.land, new V3())];
     const p = pen(arm.root, startOf(arm, 20), aboral0Y).through([...runUnder(st, pl, aim, under).map(toC), ...arch, ...land], { to: full });
-    const iP = p.P.findIndex((d, i) => i > 8 && heightC(d) >= 0), level = (iP > 0 ? iP : p.P.length - 1) * p.ds;
+    const level = breaksAt(p.P) * p.ds;
     if (p.length < full - 1e-6) p.follow(lay.path, lay.level + (foot + GATHER.land) / S, full - p.length);
     p.curl(0.5 * SPARE * arm.length);
     if (aim > 0) p.upright(upC, 0.3 * level, level, { amount: aim, until: level, roll: lay.roll });
+    // the first of the way the arm is still as it lay: its line over the water goes from the lay's own to this one
+    // (at g = 0 the path is the lay itself, so a gathering begins as the arm that was lying there). The path's
+    // aboral side is carried on from the sea's surface along the line it ends with, at every moment of the
+    // gathering alike (the pen's own sides, from two kinds of stretch, meet with a twist where the arch comes down:
+    // an arm laid on them at one moment and on carried ones at the next would roll about itself between the two)
+    const lying = 1 - smooth(g / GATHER.leave);
+    reshape(p, level, (arc, point) => { if (lying > 0) point.lerp(sample(lay.path, lay.level + (arc - level), c), lying); });
     // the arch closing into the stand, place by place along the arm
     const close = smooth((g - GATHER.close[0]) / (GATHER.close[1] - GATHER.close[0]));
-    if (close > 0) reshape(p, level, (arc, point) => {
-      const f = (arc - level) / (length - level);
-      point.lerp(sample(st.path, st.arcW + f * (arm.length - st.arcW), c), smooth(close * (1 + GATHER.late) - GATHER.late * Math.min(1, f)));
-    });
-    return { pose: layArm(arm, p, scales, deep) };
+    // (each place keeps its own aboral side, turned toward the stand's there as it goes: the closing folds the
+    // line for a moment, and a side carried along a fold would spin about it)
+    const side = new V3();
+    if (close > 0) reshape(p, level, (arc, point, own) => {
+      const f = (arc - level) / (length - level), w = smooth(close * (1 + GATHER.late) - GATHER.late * Math.min(1, f));
+      point.lerp(sample(st.path, st.arcW + f * (arm.length - st.arcW), c, side), w);
+      own.lerp(side, w);
+    }, false);
+    // (what still lies on the water is laid by its own length, as the slack under the sea is: where the line it
+    // lay along doubles back by the arch's foot, a chord would skip across the fold as the foot comes in, and the
+    // arm's end would jump along itself)
+    // (that rule comes in with the gathering, at whose start the arm is laid as the lay was. It holds through the
+    // arch's closing too, which folds the line under the crest for a moment)
+    const tail = level + (foot - 12) / S, byLength = 1 - lying;
+    return { pose: layArm(arm, p, scales, { ...deep, chord: (s) => 1 - byLength * smooth((s - tail) / (18 / S)) }) };
   }
 
   // ---- a tip in its sleep: sleeping arm j's end, from joint `from`, brought up under the point T on the sea (world;
@@ -572,55 +630,60 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
   // passes through those joints) and dips under the sea as deep as it must to spend the rest of its length; its last
   // joints are drawn in fine (TIP), so the end can roll up tight. `side`: a level direction in the world that the
   // curl's back faces (it rolls the other way, and is seen in profile from across that line); none: as the arm comes.
-  // Gives { keys: TIP.keys poses, from its top under the sea to standing; opened: standing with the curl let out;
-  // from, top (metres it stands) } or null when the point is out of the arm's reach. Each pose costs a dozen paths, so
-  // tipSteps makes them one at a call (a generator: a page that is drawing takes one step a frame); tip runs it through.
-  function* tipSteps(j, T, { from = 7, side = null, seed = 0 } = {}) {
+  // tipPlan gives what is settled once for a tip ({ j, T, from, top (metres it stands), ... }), or null when the point
+  // is out of the arm's reach (its run measured on the drawn curve with its top TIP.clear under the sea: the deepest it
+  // is drawn, where it needs the most of itself). tipPath(plan, { rise, wind }) draws the arm for one moment:
+  //   rise  0: its top TIP.clear metres under the sea .. 1: standing (a little past 1: higher than it stands)
+  //   wind  how tightly its curl is wound: 1 as it stands, 0.5 let out
+  // (the run's length is taken as its points' chord sum times the ratio measured at the plan, then set right by one
+  // step on the drawn curve itself where that estimate is off, so the curl keeps its length as the tip comes up; the
+  // step comes in by degrees, so the curl's length never changes in one frame)
+  function tipPlan(j, T, { from = 7, side = null, seed = 0 } = {}) {
     const arm = arms[j], R = frames.rest, W = (v) => R.toCreature(v);
     const scales = taperScales(arm, TIP.end, TIP.over, TIP.flat), L = lengthOf(arm, scales), full = L + SPARE * arm.length;
     const J = jointsOf(arm, asleep[j]);
     const k0 = Math.max(2, Math.min(arm.n - 2 - TIP.over - TIP.flat, from));
     const lead = J.slice(1, k0 + 1).map((c) => R.toWorld(c));
-    const base = lead[lead.length - 1];
-    const sideC = side ? W(side).sub(W(new V3())).normalize() : null;
-    const want = L - TIP.curl / S;
-    const [Rb, Rt] = TIP.radius, top = TIP.stem + Rb + 1.5;
-    const drift = (hash(j + 160 + seed) - 0.5) * 0.5;
-    const key = (drop, open = 1) => {
-      const Tb = new V3(T.x, -12 - drop, T.z), Tu = new V3(T.x, TIP.stem - drop, T.z);
-      const runTo = (sagY) => { const sag = base.clone().lerp(Tb, 0.5); sag.y = sagY; return [...lead, sag, Tb, Tu]; };
-      const len = (sagY) => pen(arm.root, startOf(arm, 14), aboral0Y).through(runTo(sagY).map(W)).length;
-      let a = Math.min(base.y + (Tb.y - base.y) * 0.5, -20 - drop), z = -340;
-      if (len(a) >= want) return null;                      // the arm cannot reach that far with its end out of the sea
-      for (let it = 0; it < 11; it++) { const mid = 0.5 * (a + z); if (len(mid) < want) a = mid; else z = mid; }
-      const p = pen(arm.root, startOf(arm, 14), aboral0Y).through(runTo(0.5 * (a + z)).map(W));
-      if (sideC) p.upright(sideC, 0.55 * p.length, p.length);
-      const rest = Math.max(full - p.length, 0.02);
-      p.curl(rest, {
-        pitch: (u) => (-open * S) / (Rb + (Rt - Rb) * Math.min(1, (u * rest * S) / TIP.curl)),
-        yaw: (u) => (drift * S * Math.sin(2.2 * u)) / 60,
-      });
-      return layArm(arm, p, scales);
-    };
-    // (the deepest key first: where that one reaches, the others do)
-    const keys = [];
-    for (let i = 0; i < TIP.keys; i++) {
-      const made = key((1 - i / (TIP.keys - 1)) * (top + TIP.clear));
-      if (!made) return null;
-      keys.push(made);
-      yield;
-    }
-    return { keys, opened: key(0, 0.5), from: k0, top };
+    const top = TIP.stem + TIP.radius[0] + 1.5;
+    const pl = { j, arm, T: new V3(T.x, 0, T.z), from: k0, top, deepest: top + TIP.clear, lead, base: lead[lead.length - 1], rootW: R.toWorld(arm.root), W,
+      sideC: side ? W(side).sub(W(new V3())).normalize() : null, want: (L - TIP.curl / S) * S, scales, full, drift: (hash(j + 160 + seed) - 0.5) * 0.5, ratio: 1 };
+    const run = tipRun(pl, pl.deepest), sag = run.shallow;
+    const true0 = pen(arm.root, startOf(arm, 14), aboral0Y).through(run.at(sag).map(W)).length * S;
+    if (true0 >= pl.want) return null;                      // the arm cannot reach that far with its end out of the sea
+    pl.ratio = true0 / chords([pl.rootW, ...run.at(sag)]);
+    return pl;
   }
-  function tip(j, T, opts) {
-    const steps = tipSteps(j, T, opts);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
-    return step.value;
+  // a tip's run to under its point with the tip let down `drop` metres: at(sagY) the points it passes through, the
+  // shallowest sag it may have
+  function tipRun(pl, drop) {
+    const T = pl.T, Tb = new V3(T.x, -12 - drop, T.z), Tu = new V3(T.x, TIP.stem - drop, T.z);
+    return { at: (sagY) => { const sag = pl.base.clone().lerp(Tb, 0.5); sag.y = sagY; return [...pl.lead, sag, Tb, Tu]; }, shallow: Math.min(pl.base.y + (Tb.y - pl.base.y) * 0.5, -20 - drop) };
+  }
+  function tipPath(pl, { rise = 1, wind = 1 } = {}) {
+    const arm = pl.arm, run = tipRun(pl, (1 - rise) * pl.deepest), [Rb, Rt] = TIP.radius;
+    const len = (sagY) => chords([pl.rootW, ...run.at(sagY)]) * pl.ratio;
+    let a = run.shallow, z = -340;
+    if (len(a) < pl.want) { for (let it = 0; it < 16; it++) { const mid = 0.5 * (a + z); if (len(mid) < pl.want) a = mid; else z = mid; } a = 0.5 * (a + z); }
+    const draw = (sagY) => pen(arm.root, startOf(arm, 14), aboral0Y).through(run.at(sagY).map(pl.W));
+    let p = draw(a);
+    const off = p.length * S - pl.want, slope = len(a - 1) - len(a);
+    // (the step is let in by how far off the estimate is, from 0.15 m to 0.45 m, and kept within 8 m)
+    const fix = smooth((Math.abs(off) - 0.15) / 0.3);
+    if (fix > 0 && slope > 1e-3) p = draw(Math.min(run.shallow, Math.max(-340, a + fix * Math.max(-8, Math.min(8, off / slope)))));
+    if (pl.sideC) p.upright(pl.sideC, 0.55 * p.length, p.length);
+    const rest = Math.max(pl.full - p.length, 0.02);
+    p.curl(rest, {
+      pitch: (u) => (-wind * S) / (Rb + (Rt - Rb) * Math.min(1, (u * rest * S) / TIP.curl)),
+      yaw: (u) => (pl.drift * S * Math.sin(2.2 * u)) / 60,
+    });
+    return { pose: layArm(arm, p, pl.scales), path: p };
   }
 
   return {
-    asleep, up, rising, stand, raised: arms.map((a) => !!UP[a.name]), plan, reachCost, reachPath, gatherPath, tip, tipSteps,
+    asleep, up, low, stand, raised: arms.map((a) => !!UP[a.name]), risePath, place, plan, reachCost, reachPath, gatherPath, tipPlan, tipPath,
+    // the animal's scale (metres to a creature unit), and how high a point of the creature's space stands above the
+    // sea as the body stands awake (metres)
+    scale: S, level: (c) => heightC(c) * S,
     get keep() { return keep; },
     get awakeKeep() { return awakeKeep; },
     setKeep(k) { keep = k || keepOut(island); awakeKeep = roundHead(keep); },
