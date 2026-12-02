@@ -13,15 +13,17 @@
 //   REACH    (made while a finger holds the sea, a fresh path every frame) a standing arm on its way out to a point on
 //            the sea and lying there: a bend that travels out along the arm from its stand to its tip. Behind the bend
 //            the arm lies low in the sea, straight toward the point, round the island and the animal's own head, its
-//            back up and its suckers to the water; ahead of it the rest still stands, leaning toward the point and
-//            straightening, carried on the bend, and comes down into it, the coil last. Laid, its end, drawn in fine,
+//            back up and its suckers to the water; ahead of it the rest still stands, carried on the bend, bending
+//            over toward the point (from its base first, hanging over by its weight, its curled end hanging back),
+//            and comes down into it, the coil last. Laid, its end, drawn in fine,
 //            lifts out of the water and winds round the point from its near side in a spiral that rears off the water
 //            and comes down on it (or, for a point it cannot curl round, lifts and feels toward it). Its run under the
 //            sea pays out what the reach needs.
 //   GATHER   (after the finger lifts) the arm drawn back to its stand, which is not the reach run backwards: what lay
 //            in the sea floats up and its end lifts off the point; it rears up from its stand in a round arch over the
 //            line it lay along, what still lies on the water is drawn in along that line with the end carried in at
-//            its end as the coil it stands with, and the arch closes into the stand, the coil coming over as one.
+//            its end as the coil it stands with, lifted along the line of the arch's end as nothing lies before it,
+//            and the arch closes into the stand, the coil coming over as one.
 //   TIP      (a movement in its sleep, drawn every frame of it) one sleeping arm's end, drawn in fine, brought up under
 //            a point on the sea and out of the water there as a curl.
 //
@@ -112,8 +114,9 @@ const RISE_HOOK = 0.45, RISE_CLEAR = 9;
 // underside where its tip comes down. Under the sea it comes up to its stand from exit[0] behind it and exit[1] down,
 // heading the way it will lie; a point nearer its stand than `near` is taken that far out. The bend that travels
 // along it turns no tighter than a radius of bend[1] times the arm's thickness there (bend[0] metres at the least);
-// the stem still standing ahead of it stops straightening over its last `unstraight` metres.
-const REACH = { end: 0.55, over: 11, curl: 74, hook: 28, feel: 66, radius: [22, 6], entry: 10, arch: 11, at: [0.2, 0.45, 0.72, 0.9], sink: [0.68, 0.66, 0.64, 0.62], lift: [0.6, 22], rest: 0.4, exit: [24, 22], near: 52, bend: [11, 2.1], unstraight: 15 };
+// the coil of what still stands ahead of it, which hangs back from the stem's lean behind a bend of `coilBend` metres
+// at its root, takes all of it over the last `hangs` metres the bend comes to it.
+const REACH = { end: 0.55, over: 11, curl: 74, hook: 28, feel: 66, radius: [22, 6], entry: 10, arch: 11, at: [0.2, 0.45, 0.72, 0.9], sink: [0.68, 0.66, 0.64, 0.62], lift: [0.6, 22], rest: 0.4, exit: [24, 22], near: 52, bend: [11, 2.1], hangs: 40, coilBend: 20 };
 // how far short of the point the straight run ends and the end's S begins (the S's circle touches the curl's first
 // circle there: (R + entry)^2 = E^2 + entry^2)
 const ENTRY = Math.sqrt(REACH.radius[0] ** 2 + 2 * REACH.radius[0] * REACH.entry);
@@ -129,8 +132,9 @@ const ENTRY = Math.sqrt(REACH.radius[0] ** 2 + 2 * REACH.radius[0] * REACH.entry
 // `land` metres past the foot; over close[0] .. close[1] of the gathering the arch closes into the stand, the places
 // toward the coil `late` of that time behind the base (the coil goes with its root); over turn[0] .. turn[1] the
 // arm's base turns from lying back to the way it comes up to stand; over the first `leave` of it the arm's line over
-// the water goes from the line it lay along to the arch's.
-const GATHER = { float: [0.1, 1.0], from: 14, letGo: [7, 15], roll: [0.1, 0.5], rear: 0.62, foot: [0.7, 56], top: 0.86, arch: [[0.18, 0.78], [0.45, 1], [0.72, 0.55]], land: 14, close: [0.42, 1.0], late: 0.3, turn: [0.45, 0.9], leave: 0.12 };
+// the water goes from the line it lay along to the arch's; once nothing lies before the coil it hangs from the arch's
+// end along the line of the arch's last `chord` metres.
+const GATHER = { float: [0.1, 1.0], from: 14, letGo: [7, 15], roll: [0.1, 0.5], rear: 0.62, foot: [0.7, 56], top: 0.86, arch: [[0.18, 0.78], [0.45, 1], [0.72, 0.55]], land: 14, close: [0.42, 1.0], late: 0.3, turn: [0.45, 0.9], leave: 0.12, chord: 60 };
 
 // A tip in its sleep (TIP above): its last `flat` joints drawn in to `end` of their size, the change coming in over
 // the `over` joints before them (under the sea): what comes up is a fine end 3.5 m thick at the water, where the arm
@@ -368,12 +372,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
   // ---- reach: a standing arm toward a point on the sea (world).
   for (const st of stand) {
     if (!st) continue;
-    // what a reach takes from the stand: the stem's own line (from where it crosses the sea to its coil's root, with
-    // the aboral side it has at the sea), and room for an arm's scales with its end part drawn in
-    const at = Math.max(1, Math.min(st.path.P.length - 2, Math.round(st.arcW / st.path.ds)));
-    const c0 = sample(st.path, st.arcW, new V3()), c1 = sample(st.path, st.coilFrom, new V3());
-    const ax = c1.sub(c0).normalize(), an = st.path.N[at].clone().addScaledVector(ax, -st.path.N[at].dot(ax)).normalize();
-    st.axisQ = new Q4().setFromRotationMatrix(new M4().makeBasis(ax, an, new V3().crossVectors(ax, an)));
+    // what a reach takes from the stand: room for an arm's scales with its end part drawn in
     st.drawn = new Float32Array(st.scales.length);
   }
   // an arm's scales with its end drawn in by k (0: as the file has it .. 1: as fine as a reach draws it)
@@ -560,20 +559,24 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
   // The reach, drawn for one moment of it: { pose, path, level: the path's arc length where it breaks the sea }.
   // A reach is a BEND that travels out along the arm from its stand to its tip. Behind the bend the arm already lies
   // on the sea toward the point, partly in it (along the plan, its back up: it rolls under the sea). Ahead of the
-  // bend is what still stands, carried on the bend as it stood, leaning toward the point from its base about the level
-  // line across its way there (that turn moves nothing sideways) and straightening its stem as it goes: the stem's own
-  // S, carried as it is, would swing the bend from side to side as the bend ran through it. Its coil keeps the way it
-  // stood, joined to the straightening stem by a short bend, until the bend reaches it; then what is left of the coil
-  // opens as the bend runs into it, and comes down into the bend last. o:
+  // bend is what still stands, in the shape it stood with, bent over toward the point about the level line across its
+  // way there by an angle that changes along it (the base first, the part above after it and hanging over by its
+  // weight; every such turn moves nothing sideways), and put back where it stood across that way, so that the stand's
+  // own S is laid down on the line as the bend reaches each part of it. Its coil hangs back from that lean behind a
+  // short bend at its root, nodding the way that lowers its tip, until the bend comes near it; then what is left of the
+  // coil goes over into the end the arm will lie with as the bend runs into it, and comes down into the bend last. o:
   //   aim       0 .. 1   the arm's base turned from standing to lying toward the point: the way it comes up through
   //                      the sea, and its roll. At 0, with the bend at the stand, the path is the arm's own stand
   //   bend      metres along the arm from the sea to where it stops lying and turns up (none: it lies all the way)
   //   out       metres of the arm out of the sea (the stand's `above` to begin with; the plan's length and curl laid)
-  //   tip       radians what still stands leans toward the point from its base
-  //   nod       radians its coil turns down toward the point about its root, beyond that lean (it fades as the stem
-  //             under the coil runs out, with the straightening)
-  //   straight  0 .. 1   how far the stem still standing has straightened toward its own chord
-  //   unroll    the share of the coil's length over which what is left of it opens as the bend runs into it
+  //   lean      (x) => radians what still stands leans toward the point at share x of it (0 at the bend .. 1 at its
+  //             tip); or `tip`, radians, for all of it alike
+  //   droop     [radians more at its tip, metres]: how far it hangs over by its weight (see THE LEAN below)
+  //   hang      0 .. 1   the share of the stem's lean its coil keeps out of (all of it taken as the bend comes near)
+  //   nod       radians its coil turns about its root, the way that lowers its tip, beyond the lean (it fades as the
+  //             bend comes near the coil)
+  //   place     0 .. 1   how far what stands is put back where it stood across the way
+  //   unroll    the share of the coil's length over which what is left of it goes over into the lay's own end
   //   draw      0 .. 1   how far the arm's end is drawn in fine;  end: as endPoints takes it
   function reachPath(j, pl, o = {}) {
     const st = stand[j], arm = arms[j], aim = o.aim ?? 1;
@@ -590,40 +593,116 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     else if (p.length < full - 1e-6) {
       // (the level line across the way from the stand to the point, which what stands leans about)
       const way = toC(new V3(pl.to.x - st.P.x, 0, pl.to.z - st.P.z).normalize()).sub(seaC).normalize();
-      const across = new V3().crossVectors(upC, way).normalize(), tipQ = new Q4().setFromAxisAngle(across, o.tip ?? 0);
+      const across = new V3().crossVectors(upC, way).normalize(), about = (a) => new Q4().setFromAxisAngle(across, a);
       const bendR = (along) => Math.max(REACH.bend[0], REACH.bend[1] * 2 * st.profile.radius(Math.max(0, length - along)) * S) / S;
       const cf = st.coilFrom, upTo = (sg) => Math.min(Math.max(sg, st.arcW), cf);
-      // (how far the stem has straightened, as far along it as `sg`: as the stem left under the coil runs out, so does
-      // its straightening, so that what stands is the coil alone, as it stood, by the time the bend reaches it)
-      const straightOf = (sg) => (o.straight ?? 0) * smooth((cf - Math.max(sg, st.arcW)) / (REACH.unstraight / S));
-      // (the frame what stands starts from, as far along it as `sg`: the stand's own there, turned toward the stem's
-      // chord by its straightening, and leant)
-      const startAt = (sg) => frameOn(st.path, upTo(sg)).slerp(st.axisQ, straightOf(sg)).premultiply(tipQ);
+      // (the frame what stands starts from, as far along it as `sg`: the stand's own there)
+      const startAt = (sg) => frameOn(st.path, upTo(sg));
       const turned = (q, r) => Math.acos(Math.max(-1, Math.min(1, p.heading.dot(new V3(1, 0, 0).applyQuaternion(q))))) * r * 1.33;
+      // THE LEAN. What stands is turned toward the point about that level line by an angle that changes along it, at
+      // arc length s from where the bend begins: o.lean(x) at share x of what stands (0 at the bend .. 1 at its tip:
+      // the base first, the part above after it), and a droop: the farther along, the more it hangs over under its own
+      // weight, as much more as o.droop[0] radians at its tip by how far its base leans from upright (sin) and how long
+      // it still is (all of it from o.droop[1] metres on), its curvature most at its base and none at the tip. All of it
+      // about the one level line, so that no point of what stands moves across the way to the point
+      const L0 = p.length, Lst = Math.max(1e-6, full - L0);
+      const lean = typeof o.lean === 'function' ? o.lean : () => o.tip ?? 0;
+      const sag = o.droop ? o.droop[0] * Math.sin(Math.max(0, lean(0))) * smooth((Lst * S) / o.droop[1]) : 0;
+      const leanAt = (s) => { const x = Math.min(1, Math.max(0, s / Lst)); return lean(x) + sag * x * (2 - x); };
+      const along = (at) => ({ axis: across, angle: (s) => leanAt(at - L0 + s) });
+      // ONCE THE BEND RUNS INTO THE COIL what is left of it goes over into the end the arm will lie with, over `unroll`
+      // of the coil's length: the coil's shape into the lay's own there (its run on, the S and the curl round the
+      // point), its lean let go, and the frame it starts from into the lay's: the end keeps a curl all the way down and
+      // comes down as the curl it lies with (opened straight instead, it came over as a thin straight stick)
+      const coilLen = Math.max(1e-6, st.path.length - cf), into = (s) => (o.unroll ? smooth((Math.max(s, st.arcW) - cf) / (o.unroll * coilLen)) : 0);
+      let layFull = null;
+      const lay = () => layFull ??= (() => {
+        const q = pen(arm.root, startOf(arm, 20), aboral0Y).through(points.map(toC));
+        if (aim > 0) q.upright(upC, 0.3 * level, level, { amount: aim, roll });
+        return q;
+      })();
+      // (how far it has gone over is read from where the bend begins, which the reach's number sets: read from where it
+      // ends, which the going over itself moves, the bend ran through the coil's first metres all at once)
+      const radius = bendR(p.length), opened = into(L0 + radius);
+      // (toward the lay's frame where the bend begins: taken where it ends, along a curl that turns quickly, the bend's
+      // length had more than one answer and the end flipped between them)
+      const layQ = opened > 0 ? frameOn(lay(), L0) : null;
+      const frameAt = (len) => {
+        const f = startAt(L0 + len).premultiply(about(leanAt(len) * (1 - opened)));
+        return opened > 0 ? f.slerp(layQ, opened) : f;
+      };
       // the bend: from the way the arm lies here round to the way what stands starts, as tight as an arm this thick
       // bends. The heading turns in the plane of the two, and the twist between the back up of the lying arm and the
-      // stand's own back is made beside it
-      const radius = bendR(p.length);
-      const target = startAt(p.length + turned(startAt(p.length), radius));
+      // stand's own back is made beside it. Its length is found so that what stands starts from the stand's own frame
+      // exactly where the bend ends, and the stand's shape is drawn on from there (from a frame taken a few metres off
+      // it, the stand's own S turned all of what stands sideways by as much as it bends in those metres)
+      let len1 = turned(frameAt(0), radius);
+      for (let it = 0; it < 4; it++) len1 = turned(frameAt(len1), radius);
+      const target = frameAt(len1);
       p.turnTo(new V3(1, 0, 0).applyQuaternion(target), new V3(0, 1, 0).applyQuaternion(target), radius, { split: true });
-      // the stem still standing, straightened as far as it has
-      const s0 = Math.max(p.length, st.arcW), k = straightOf(s0);
+      const L1 = p.length;
+      // the stem still standing, as it stood, leant as far as it is along it
+      const s0 = Math.max(p.length, st.arcW);
       const stemLeft = Math.min(Math.max(0, cf - s0), full - p.length);
-      if (stemLeft > 1e-6) p.replay(st.path, s0, stemLeft, { amount: 1 - k });
-      // the coil, kept the way it stood (leant, and nodding toward the point) while the stem under it straightens: a
-      // short bend into it
-      let from = Math.max(cf, s0);
-      if (stemLeft > 1e-6 && k > 0 && full - p.length > 1e-6) {
-        const r = bendR(p.length), was = p.length, nodQ = new Q4().setFromAxisAngle(across, (o.nod ?? 0) * (k / Math.max(1e-6, o.straight ?? 1)));
-        const q = frameOn(st.path, cf + turned(frameOn(st.path, cf).premultiply(tipQ), r)).premultiply(tipQ).premultiply(nodQ);
-        p.turnTo(new V3(1, 0, 0).applyQuaternion(q), new V3(0, 1, 0).applyQuaternion(q), r, { split: true });
-        from = cf + (p.length - was);
+      if (stemLeft > 1e-6) p.replay(st.path, s0, stemLeft, { about: along(p.length) });
+      // the coil: a short bend into it, and the coil the way it stood. It HANGS BACK: it takes only `1 - o.hang` of
+      // the lean its root has (the rest of it the bend at its root takes back), and all of it once the bend comes near
+      // it, so that a heavy curled end that hung beside the stem goes on hanging as the stem leans, and comes over
+      // last. It nods at once, the way that lowers its tip: toward the point where its tip lies toward it, away where
+      // its tip lies the other way (turned toward the point, an end that hangs the other way is lifted into the line
+      // of the stem), by as far as its tip lies either way
+      // (the bend at its root turns back what of the stem's lean the coil does not take, and the nod with it where that
+      // is away: kept within 2.2 radians in all, short of the half turn at which the coil would point back down the stem)
+      let from = Math.max(cf, s0), carry = 1;
+      const near = smooth((cf - s0) / (REACH.hangs / S));
+      if (stemLeft > 1e-6 && full - p.length > 1e-6) {
+        const tipC = sample(st.path, st.path.length, new V3()).sub(sample(st.path, cf, new V3())), toward = tipC.dot(way) / Math.max(1e-9, tipC.length());
+        carry = 1 - (o.hang ?? 0) * near;
+        const back = (1 - carry) * Math.max(0, leanAt(p.length - L0));
+        const nod = toward >= 0 ? (o.nod ?? 0) * near * smooth(toward / 0.4)
+          : -Math.min((o.nod ?? 0) * near * smooth(-toward / 0.4), Math.max(0, 2.2 - back));
+        if (near > 0) {
+          // (the coil's frame differs from the stem's end only by a turn about the level line across the way: the
+          // short bend is the coil's own first `coilBend` metres, as they stood, turned along them by that much about
+          // that line, so that it moves nothing across the way (a bend between the two headings by the least turn
+          // wandered across it as the turn grew), and the coil goes on as it stood from there. It is that long
+          // whatever it turns, shrinking only as the bend comes to the coil: a bend as long as its turn took more or
+          // less of the coil as the turn came and went, and the coil wound in and out, its end swinging across the
+          // way and back)
+          const turn = near * (carry * leanAt(p.length - L0) + nod - leanAt(p.length - L0)), lenC = near * REACH.coilBend / S;
+          if (lenC > 1e-6) p.replay(st.path, cf, lenC, { about: { axis: across, angle: (s) => turn * smooth(s / lenC) } });
+          from = cf + lenC;
+        }
       }
-      // (once the bend runs into the coil, what is left of it opens as it goes)
-      const opened = o.unroll ? smooth((s0 - cf) / (o.unroll * Math.max(1e-6, st.path.length - cf))) : 0;
-      if (full - p.length > 1e-6) p.replay(st.path, from, full - p.length, { amount: 1 - opened });
+      // (what is left of the coil, going over into the lay's own end as the bend runs into it. An end drawn in fine is
+      // shorter than the coil it stood with: the whole coil is drawn on it, wound tighter, so that the end keeps its
+      // curl)
+      const tight = Math.max(1, (st.path.length - from) / Math.max(1e-6, full - p.length));
+      const at = p.length, coilTurn = { axis: across, angle: (s) => (1 - opened) * carry * leanAt(at - L0 + s) };
+      if (full - p.length > 1e-6) p.replay(st.path, from, full - p.length, { amount: 1 - opened, about: coilTurn, tight, also: opened > 0 ? { path: lay(), from: p.length, amount: opened } : null });
       // (and straight on a little: where the bend itself is the arm's end, its last joints still have path ahead)
       p.curl(0.5 * SPARE * arm.length);
+      // WHERE IT STOOD, SIDEWAYS. Every turn above is about the level line across the way, so what stands keeps its
+      // own shape across the way from its base; but its base is now at the bend, on the line the arm lies along, and the
+      // stand's own S runs off that line: carried as it is, what stands would be moved across as the bend climbs, by
+      // as much as the S runs off the line at the bend (over and back, for an S). So it is put back where it stood
+      // across the way (`o.place` of that). Behind the bend each part of the arm keeps what it had of that, by how near
+      // the bend still is (all of it at the bend, none `fade` metres behind it, the more the farther it stood off the
+      // line), so that each part moves across once, as the bend passes it, and the top not at all until then (one shift
+      // for all of it, which goes over and back as the bend climbs an S, carried the arm by the bend with it; taken
+      // within the bend alone, a sideways step of tens of metres in a few metres of arm, the chain's bones skipped across
+      // it). As the coil opens it lets go of that
+      if (o.place > 0) {
+        const Pc = toC(new V3(st.P.x, 0, st.P.z)), off = (q) => (q.x - Pc.x) * across.x + (q.y - Pc.y) * across.y + (q.z - Pc.z) * across.z;
+        const stood = (s) => (s <= st.arcW ? 0 : off(sample(st.path, s, new V3())));
+        const k0 = o.place * (1 - opened), ahead = k0 * (stood(s0) - off(sample(p, L1, new V3())));
+        const fade = (40 + 2 * Math.abs(stood(s0)) * S) / S;
+        if (k0 > 1e-6) reshape(p, Math.max(0, L1 - fade), (arc, point) => {
+          if (arc >= L1) { point.addScaledVector(across, ahead); return; }
+          const d = L1 - arc, w = k0 * smooth(1 - d / fade);
+          point.addScaledVector(across, w * (stood(s0 - d) - off(point)));
+        }, false);
+      }
     }
     return { pose: layArm(arm, p, scales, deep), path: p, level, roll };
   }
@@ -687,6 +766,34 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
     const followFrom = lay.level + (foot + GATHER.land) / S, before = coilStart - p.length;
     const followLen = Math.max(0, Math.min(before, layCoil - followFrom));
     if (followLen > 1e-6) p.follow(floated, followFrom, followLen);
+    // (the level line across the way it lay: every heading the arch has lies square to it)
+    const wayC = toC(new V3(pl.tx, 0, pl.tz)).sub(seaC).normalize(), acrossC = new V3().crossVectors(upC, wayC).normalize();
+    // (the heading the coil goes on with: the stretch of lay followed's own, going over into the arch's as that stretch
+    // runs out, the last few metres of it. Once nothing lies before it, the line of the arch's last `chord` metres, not
+    // the end's own heading: as its root goes over the arch's crest that heading turns over in a moment, and the coil
+    // with it. The arch's end bends round into that line, as tight as the arm bends there, and its back turns there
+    // from the one carried along the arch to the coil's (met at once, at a corner, the arm's back on either side of
+    // it faced near opposite ways and one bone twisted half round as the corner moved)
+    // (only while the arch rears: as it closes into the stand its last metres lie on the stand's own curled top, whose
+    // line runs near opposite to its end, and a bend round into it would turn over. And none of it as the gathering
+    // begins: it comes in as the lay is let go (`rearing`), so that at g = 0 the path is the lay itself. Made at once,
+    // an arm whose lay ends a few metres short of its curl, as one that took a point over from another does, began its
+    // gathering metres from where it lay, and the gathering, which moves on from the arm as it was shown, never left g 0)
+    if (followLen > 1e-6) hx.lerp(p.heading, smooth((followLen * S) / 4)).normalize();
+    const hang = 1 - smooth((before * S) / 10), closing = smooth((g - GATHER.close[0]) / (GATHER.close[1] - GATHER.close[0]));
+    const rearing = smooth(g / GATHER.leave);
+    if (GATHER.chord > 0 && hang * (1 - closing) * rearing > 1e-4) {
+      const back = sample(p, Math.max(0, p.length - GATHER.chord / S), new V3()), hc = p.position.sub(back);
+      if (hc.lengthSq() > 1e-12) {
+        hc.normalize();
+        const wide = Math.acos(Math.max(-1, Math.min(1, hc.dot(hx))));
+        hx.lerp(hc, hang * (1 - closing) * (1 - smooth((wide - 2.1) / 0.5))).normalize();
+        const r = Math.max(REACH.bend[0], REACH.bend[1] * 2 * st.profile.radius(Math.max(0, length - p.length)) * S) / S;
+        const to = p.heading.lerp(hx, rearing).normalize(), y = p.aboral.lerp(new V3().crossVectors(to, acrossC), rearing);
+        p.turnTo(to, y, r, { split: true });
+        hx.copy(to);
+      }
+    }
     // (the coil begins at this path's end, and where the curl began on the lay)
     const rStart = layCoil, coilLen = Math.max(0, full - p.length);
     // (the coil's shape: the lay's curl going over into the standing coil's, which is the stand's path from sc0 on)
@@ -710,15 +817,14 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
       for (let i = 1; i < cp.P.length; i++) arcs.push(s0 + i * p.ds);
       p.arcs = arcs; p.bends = null;
     };
-    // (its back up as the lay's was: the path that brings it in has not been rolled back up yet, and its own sides are
-    // turned any way)
-    // (the heading it goes on with: the stretch of lay followed's own, going over into the arch's as that stretch runs
-    // out, the last few metres of it)
-    if (followLen > 1e-6) hx.lerp(p.heading, smooth((followLen * S) / 4)).normalize();
-    const end = p.position, layQ = frameOn(floated, rStart), up = new V3(0, 1, 0).applyQuaternion(layQ);
-    up.addScaledVector(hx, -up.dot(hx)).normalize();
+    // (its back the outer side of the arch, square to the level line across the way it lay, which every heading the arch
+    // has lies square to: taken from the lay's back projected off the heading, that side degenerated as the line stood
+    // up, and the coil spun about it. The lay's back as the gathering begins, going over into that as the lay is let go)
+    const end = p.position, layQ = frameOn(floated, rStart);
+    const up = new V3(0, 1, 0).applyQuaternion(layQ).lerp(new V3().crossVectors(hx, acrossC), rearing);
+    if (up.lengthSq() < 1e-6) up.copy(upC); up.addScaledVector(hx, -up.dot(hx)).normalize();
     const endQ = new Q4().setFromRotationMatrix(new M4().makeBasis(hx, up, new V3().crossVectors(hx, up)));
-    const rootQ = layQ.clone().slerp(endQ, 1 - smooth((before * S) / 10));
+    const rootQ = layQ.clone().slerp(endQ, hang);
     if (end.distanceTo(p.P[iRoot]) > 1e-4 * p.ds) { attach(rootQ, iRoot, end, p.length); iRoot += 1; } else attach(rootQ, iRoot);
     const coilAt = p.arcs[iRoot];
     if (aim > 0) p.upright(upC, 0.3 * level, level, { amount: aim, until: level, roll: lay.roll });

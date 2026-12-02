@@ -5,11 +5,13 @@
 // standing arm is in one of three states:
 //   stand   on its stand (this module gives it no pose)
 //   out     on its way to the point, or lying at it. It goes out as an octopus arm does, in one movement toward the
-//           point: its coil nods toward it at once, what stands leans toward it from the base and straightens, while
-//           a BEND runs out along it from the base to the tip: behind the bend the arm lies low in the sea, straight
-//           toward the point, carried by the water on the sea's own height; ahead of it the rest is carried on the
-//           bend and comes down into it, the coil last, opening as the bend reaches it, so that only the end lifts
-//           from the water to wind round the point from its near side. Laid, the arm is never still: its end winds
+//           point: its coil answers at once (it nods, the way that lowers its tip), what stands bends over toward it,
+//           the bend starting at its base and climbing, the part above coming after and hanging over by its weight,
+//           the curled end hanging back and coming over last, while a BEND runs out along it from the base to the
+//           tip: behind the bend the arm lies low in the sea, straight toward the point, carried by the water on the
+//           sea's own height; ahead of it the rest is carried on the bend and comes down into it, the coil last,
+//           going over into the curl it will lie with as the bend reaches it, so that only the end lifts from the
+//           water to wind round the point from its near side. Laid, the arm is never still: its end winds
 //           in a little too far and eases, now and then lifts slowly, moves over while it is up and is set down on
 //           another place by the point, a slow wave runs along the rest of it from side to side and another, lower,
 //           now and then takes its back under the sea's crests. It follows a point that moves by its end, which
@@ -28,8 +30,8 @@
 //
 // HOW IT IS TIMED. Every pose given here is laid along a path drawn for that frame (poses.js reachPath / gatherPath)
 // from ONE number: how far the move has come (0 .. 1). What the path is drawn from (how far the base has turned,
-// where the bend is, how much of the arm is out of the sea, how far what still stands leans toward the point and has
-// straightened) are fixed shares of that number, overlapping. The number
+// where the bend is, how much of the arm is out of the sea, how far what still stands leans toward the point, along
+// it, and how far its coil hangs back) are fixed shares of that number, overlapping. The number
 // itself is not run by a clock: each step it is advanced as far as moves the arm's fastest joint the distance its
 // speed allows, and that speed is what is commanded: up from rest at once at a set push, to a top speed, and shed
 // again over the last of the way (judged by the straight way left or by what is left of the move at the pace it has
@@ -94,15 +96,24 @@ const DEFAULTS = {
   // (40: nearly twice in a sixtieth of a second)
   quicken: 40,
   // the shares of a reach (0 on its stand .. 1 laid) over which the base turns, the bend runs (from where it leaves
-  // the stand), the arm is paid out of the sea, its end is drawn in fine, the part still standing straightens
-  aim: [0, 0.36], leave: 0.1, pay: [0.1, 0.9], draw: [0.2, 0.8], straight: [0, 0.2],
+  // the stand), the arm is paid out of the sea, its end is drawn in fine; and how far what still stands is put back
+  // where it stood across the way (poses.js reachPath `place`)
+  aim: [0, 0.36], leave: 0.1, pay: [0.1, 0.9], draw: [0.2, 0.8], place: 1,
   // radians the part still standing leans toward the point from its base at the most, and the share of a reach by
-  // which it does; the share of its coil's length the bend runs into it over while it opens
+  // which it does; the share of its coil's length over which, as the bend runs into it, what is left of the coil goes
+  // over into the end the arm will lie with
   tip: [0.9, 0.5], unroll: 0.3,
-  // radians its coil nods down toward the point beyond the lean, and the share of the reach over which it does: the
-  // first thing that shows from any side, as an animal's light end turns to a thing before its heavy body follows (a
-  // lean toward the camera does not move the arm's top in the picture: it comes nearer as it comes lower)
-  nod: [0.8, 0.03],
+  // the lean climbs what stands: its tip leans as its base did `climb` of the reach before (between, by how far up it
+  // is); and what stands hangs over under its own weight: [radians more at its tip, at the most, metres of it standing
+  // from which it does all of that]
+  climb: 0.16, droop: [1.0, 120],
+  // its curled end hangs back: [the share of the stem's lean it keeps out of, to begin with; from this share of the
+  // reach it takes the lean over, by this one all of it] (all of it too once the bend comes near it)
+  hang: [1, 0.1, 0.55],
+  // radians its coil nods beyond the lean, the way that lowers its tip, and the share of the reach over which it does:
+  // the first thing that shows from any side, as an animal's light end answers before its heavy body follows (a lean
+  // toward the camera does not move the arm's top in the picture: it comes nearer as it comes lower)
+  nod: [1.1, 0.03],
   ease: 0.07,                     // the share of a reach over which the arm leaves (or regains) its stand's own pose
   commit: 0.45,                   // let go before the reach has come this far and the arm draws back
   dip: 34,                        // metres more of the arm than stand there that are drawn into the sea on the way back
@@ -363,11 +374,13 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
     let made;
     if (u >= 1) made = poses.reachPath(j, pl, { aim: 1, out, draw: 1, end });
     else {
-      // (the base's turn and the lean start at once and ease in to their ends)
-      const x = clamp((u - R.aim[0]) / (R.aim[1] - R.aim[0]), 0, 1), aim = x * (2 - x), y = clamp(u / R.tip[1], 0, 1);
+      // (the base's turn and the lean start at once and ease in to their ends; the lean climbs what stands)
+      const x = clamp((u - R.aim[0]) / (R.aim[1] - R.aim[0]), 0, 1), aim = x * (2 - x);
+      const leanAt = (v) => { const y = clamp(v / R.tip[1], 0, 1); return R.tip[0] * y * (2 - y); };
       const run = clamp((u - R.leave) / (1 - R.leave), 0, 1);
       made = poses.reachPath(j, pl, { aim, bend: (all + 2) * run, out, draw: ramp(u, R.draw[0], R.draw[1]), end,
-        tip: R.tip[0] * y * (2 - y), nod: R.nod[0] * smooth(u / R.nod[1]), straight: ramp(u, R.straight[0], R.straight[1]), unroll: R.unroll });
+        lean: (f) => leanAt(u - R.climb * f), droop: R.droop, hang: R.hang[0] * (1 - ramp(u, R.hang[1], R.hang[2])),
+        nod: R.nod[0] * smooth(u / R.nod[1]), place: R.place, unroll: R.unroll });
     }
     // (a path drawn with nothing turned yet is the stand to within a metre at the arm's top: the first of the way it
     // is settled out of the stand itself, so that not even that shows)

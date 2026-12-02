@@ -165,10 +165,18 @@ export function pen(start, heading, aboral, ds = 0.004) {
     // from wherever this pen is and however it is turned), with further bending as `curl` takes it. Past the other
     // path's end it goes on with that path's last bend. `amount` (1: as it is; 0: straight) scales its bends.
     // `also` { path, from, amount }: a second path's bends added to them, as far along that one (two shapes mixed
-    // curvature by curvature: amounts 1 - k and k go from the first shape to the second)
-    replay(other, from, length, { pitch = null, yaw = null, roll = null, amount = 1, also = null } = {}) {
+    // curvature by curvature: amounts 1 - k and k go from the first shape to the second). `about` { axis, angle(s) }:
+    // the whole stretch turned besides about one fixed axis (of the space the path is drawn in) by angle(s) radians
+    // at arc length s into it, counted from what angle(0) already is where it starts (turns about one axis add up in
+    // any order, so each heading is the shape's own turned by the angle there: a lean that changes along the stretch,
+    // which moves no point across that axis). `tight` (1: as it is): the other path's shape taken that many times
+    // faster along it, each bend that much sharper, so that a shape keeps all its turning on a shorter stretch (a curl
+    // on an end drawn in fine)
+    replay(other, from, length, { pitch = null, yaw = null, roll = null, amount = 1, also = null, about = null, tight = 1 } = {}) {
       const rel = bendsOf(other), at0 = from / other.ds, g = new Q4(), e = new Q4();
       const rel2 = also ? bendsOf(also.path) : null, at2 = also ? also.from / also.path.ds : 0, h = new Q4();
+      let turned = about ? about.angle(0) : 0;
+      const wq = new Q4(), turnTo = (s) => { const a = about.angle(s); f.premultiply(wq.setFromAxisAngle(about.axis, a - turned)); turned = a; };
       // (a bend taken between two samples' bends, so that a stretch replayed from a little farther along changes by a
       // little, not a sample's bend at a time)
       const bendAt = (bends, fi, into) => {
@@ -179,14 +187,16 @@ export function pen(start, heading, aboral, ds = 0.004) {
       f.setFromRotationMatrix(m.makeBasis(x, y, z));
       for (let done = 0; done < length - 1e-12;) {
         const step = Math.min(length - done, ds - past), u = (done + 0.5 * step) / length;
-        g.identity().slerp(bendAt(rel, at0 + (done + 0.5 * step) / other.ds - 0.5, e), (amount * 0.5 * step) / other.ds);
+        g.identity().slerp(bendAt(rel, at0 + (tight * (done + 0.5 * step)) / other.ds - 0.5, e), (amount * tight * 0.5 * step) / other.ds);
         if (rel2 && also.amount > 0) g.multiply(h.identity().slerp(bendAt(rel2, at2 + (done + 0.5 * step) / also.path.ds - 0.5, e), (also.amount * 0.5 * step) / also.path.ds));
         if (pitch) g.multiply(q.setFromAxisAngle(ZAX, pitch(u) * step * 0.5));
         if (yaw) g.multiply(q.setFromAxisAngle(YAX, yaw(u) * step * 0.5));
         if (roll) g.multiply(q.setFromAxisAngle(X, roll(u) * step * 0.5));
         f.multiply(g);
+        if (about) turnTo(done + 0.5 * step);
         p.addScaledVector(x.copy(X).applyQuaternion(f), step);
         f.multiply(g);
+        if (about) turnTo(done + step);
         x.copy(X).applyQuaternion(f); y.copy(YAX).applyQuaternion(f);
         past += step; done += step;
         if (past >= ds - 1e-9) mark();
