@@ -11,7 +11,9 @@
 //           tip: behind the bend the arm lies low in the sea, straight toward the point, carried by the water on the
 //           sea's own height; ahead of it the rest is carried on the bend and comes down into it, the coil last,
 //           going over into the curl it will lie with as the bend reaches it, so that only the end lifts from the
-//           water to wind round the point from its near side. Laid, the arm is never still: its end winds
+//           water to wind round the point from its near side. Laid, it settles: the thick stretch by its stand keeps
+//           a third of itself out of the water, the thinner stretch toward its curl lies lower, its back just awash,
+//           and the sea's crests wash over it now and then. And it is never still: its end winds
 //           in a little too far and eases, now and then lifts slowly, moves over while it is up and is set down on
 //           another place by the point, a slow wave runs along the rest of it from side to side and another, lower,
 //           now and then takes its back under the sea's crests. It follows a point that moves by its end, which
@@ -20,7 +22,8 @@
 //           point stops, ploughing the water it lies in. A point too far to curl round is felt for: the end lifts
 //           off the water toward it, sways, and touches down
 //   back    gathered in (poses.js gatherPath), from the moment the finger lifts, which is not the reach run
-//           backwards: what lay in the sea floats up out of it and the end lifts off the point, then the arm rears
+//           backwards: what lay in the sea floats up out of it (what had settled lower a little more) and the end
+//           lifts off the point, then the arm rears
 //           up from its stand in a round arch, what still lies on the water is drawn in along its own line and the
 //           end, taking the shape of the coil it stands with, is carried in at its end; it is drawn down into the sea
 //           a little farther than it stands, and the arch closes into the stand, the coil coming over as one and
@@ -130,9 +133,13 @@ const DEFAULTS = {
   // mean over `seaSpan` metres either way along the arm (the wind's short waves then run along its flanks and over its
   // back instead of lifting it) and followed as a weight on a spring at `seaFollow` (1 / seconds: it rides the swell a
   // little late, as a heavy body does); `sag`: [the share of its thickness a slow wave of its own lowers its body by at
-  // its deepest, radians a second]: the wave runs along it, mostly shallow, now and then taking its back under the
-  // sea's crests (awash)
-  seaSpan: 9, seaFollow: 2.5, sag: [0.26, 0.45],
+  // its deepest, radians a second, the metres of its back it leaves over the sea at the most]: the wave runs along it,
+  // mostly shallow, now and then taking its back under the sea's crests (awash); a stretch that already lies low dips
+  // less, never so deep that the sea closes over it
+  seaSpan: 9, seaFollow: 2.5, sag: [0.26, 0.45, 0.12],
+  // seconds over which a laid arm settles to the depth it lies at (poses.js REACH.laid); let go, it is gathered in from
+  // the lay it came down with, and shown fading from the arm as it lay into that gathering over `unsettle` seconds
+  settle: 0.8, unsettle: 0.3,
 };
 
 export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHeight = null }) {
@@ -151,6 +158,8 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
     end: new V3(), tr: four(), trV: four(),                // where its end is led, the points its run trails through, their speeds
     usedEnd: new V3(), usedTr: four(), laidJ: null,        // the plan a laid arm was last drawn for, and its joints then
     open: drawn(), pl: null, lay: null, landed: false, landT: 0, outWas: poses.stand[j].above,
+    settled: 0, layNow: null, layWas: null,                // how far a laid arm has settled; its plans as it came down
+    fix: poses.up[j].bends.map(() => new Q4()), fixFirst: new Q4(), fadeOn: false, fadeT: 0, mixG: mk(j),   // let go: as it lay, against the gathering
     wind: 1, windV: 0, dabT: 9, dabNext: 0, wan: [0, 0], wanTo: [0, 0], wanX: drawn(), wanZ: drawn(), live: 0, dab: 0, touch: 0,
     snap: mk(j), snapScales: new Float32Array(arm.n), m: 1, mv: 0, mrate: 0, fresh: false,   // a blend from the pose it had
     moving: drawn(),                                       // how much the point it goes out for is moving (0 .. 1)
@@ -288,7 +297,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
   function begin(a, from = null) {
     a.mode = 'out';
     a.u = 0; a.v = 0; a.rate = 0; a.owed = 0; a.g = 0; a.J = null; a.key = NaN; a.laidJ = null;
-    a.landed = false; a.landT = 0;
+    a.landed = false; a.landT = 0; a.settled = 0; a.fadeOn = false; a.layNow = a.layWas = null;
     a.open.set(0); a.wind = 1; a.windV = 0; a.dabT = 9; a.wan = [0, 0]; a.wanTo = [0, 0]; a.wanX.set(0); a.wanZ.set(0);
     a.moving.set(0);
     a.seaNew = true;
@@ -325,6 +334,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
     const short = pl.short;
     seaStep(a, pl, dt);
     a.live = a.landed && a.mode === 'out' ? smooth(a.landT / 0.8) : 0;
+    a.settled = a.landed && a.mode === 'out' ? smooth(a.landT / R.settle) : 0;
     // feeling round the point: now and then its end lifts slowly, moves over a little while it is up, waits, and is
     // set down again on the other place, quicker than it rose: a touch (R.touch: seconds up, held, down). An end
     // that feels for a point out of its reach does the same the other way round: its tip is let down quickly to touch
@@ -361,16 +371,41 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
       sea: a.sea[5].x,
     };
     // the arm's body in the water: on the sea's own height there, a slow wave along it from side to side, and a slow
-    // dip of its own running along it that now and then takes its back under the crests (awash)
-    const amp = [1.0, 2.2, 3.0, 2.4];
+    // dip of its own running along it that now and then takes its back under the crests (awash). Once it has lain a
+    // moment its thinner stretch toward the curl has settled lower (each run point from the height it came down at to
+    // the one it lies at, by `settled`), and the dip takes a back that lies low less deep, never under the sea's own
+    // level: there the sea's crests wash over it now and then. What that adds to the run's length is paid out from
+    // under the sea (`grow`), so that the end lies where it did; `extra` keeps, point by point, how much lower it lies
+    // for both
+    const amp = [1.0, 2.2, 3.0, 2.4], P = a.st.P;
+    let was = 0, now = 0, px = P.x, pz = P.z, y0 = 0, y1 = 0;
     for (let i = 0; i < pl.pts.length; i++) {
+      const p = pl.pts[i], r = p.r ?? 6;
       const s = live * amp[i] * Math.sin(0.8 * t - 1.1 * i + a.ph[5]), d = 0.5 + 0.5 * Math.sin(R.sag[1] * t - 1.3 * i + a.ph[2]);
-      pl.pts[i].x -= pl.tz * s; pl.pts[i].z += pl.tx * s;
-      pl.pts[i].y += a.sea[i].x - live * R.sag[0] * 2 * (pl.pts[i].r ?? 6) * d * d * d;
+      p.x -= pl.tz * s; p.z += pl.tx * s;
+      const low = p.y + a.settled * ((p.laid ?? p.y) - p.y), dip = live * R.sag[0] * 2 * r * d * d * d;
+      const room = Math.max(1e-3, low + r - R.sag[2]), plain = p.y - dip, y = low - dip / Math.sqrt(Math.sqrt(1 + (dip / room) ** 4));
+      p.extra = y - plain;
+      was += Math.hypot(p.x - px, plain - y0, p.z - pz); now += Math.hypot(p.x - px, y - y1, p.z - pz);
+      px = p.x; pz = p.z; y0 = plain; y1 = y;
+      p.y = y + a.sea[i].x;
     }
+    was += Math.hypot(pl.A.x - px, pl.A.y - y0, pl.A.z - pz); now += Math.hypot(pl.A.x - px, pl.A.y - y1, pl.A.z - pz);
+    pl.grow = 1.02 * (now - was); pl.length += pl.grow;
     pl.A.y += a.sea[4].x;
     if (pl.base) pl.base.y += a.sea[6].x;
     return end;
+  }
+  // a plan after lifeOf, as it would lie had the arm not settled
+  const unsettled = (pl) => ({ ...pl, length: pl.length - (pl.grow || 0),
+    pts: pl.pts.map((p) => { const q = p.clone(); q.y -= p.extra || 0; q.r = p.r; return q; }) });
+  // a pose with share w of arm a's difference (a.fix, a.fixFirst: bend by bend, in each bend's own axes) taken on
+  const _fq = new Q4();
+  function fixed(a, pose, w, into) {
+    into.first.copy(pose.first).multiply(_fq.identity().slerp(a.fixFirst, w));
+    for (let k = 0; k < pose.bends.length; k++) into.bends[k].copy(pose.bends[k]).multiply(_fq.identity().slerp(a.fix[k], w));
+    into.scales = pose.scales;
+    return into;
   }
 
   // the arm at `u` of its way out, for this frame's plan: { pose, made: reachPath's answer, out }
@@ -422,6 +457,9 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
       }
       a.usedEnd.copy(usedEnd); for (let i = 0; i < 4; i++) a.usedTr[i].copy(usedTr[i]);
       a.laidJ = J; a.lay = d.made; a.outWas = d.out; a.u = 1; a.v = 0;
+      // (the plan this frame was drawn for, as it would lie had it not settled, and the last frame's: let go, the
+      // gathering takes over from the arm that came down, at that arm's speed)
+      a.layWas = a.layNow; a.layNow = { pl: unsettled(pl), end };
       pose = d.pose;
     } else {
       const goalU = going ? 1 : 0;
@@ -474,6 +512,22 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
       const now = a.shown && dt > 0 ? apart(arm, a.shown, jointsOf(arm, pose, _jt)) / dt : 0;
       const blending = a.m < 1 && a.pose;
       a.mode = 'back'; a.g = 0; a.v = Math.min(R.back.top, now); a.rate = 0; a.owed = 0; a.J = null;
+      // (an arm that had settled lower than it came down is gathered in from the lay it came down with, at that arm's
+      // speed: the gathering, its pace and every moment of it are those of the arm that came down. What it is shown
+      // as carries the difference between the arm as it lay and that gathering's first moment, let go over `unsettle`
+      // seconds, bend by bend: the stretch that lay deeper floats up a little more as the arm rears, and what little
+      // the gathering's first moment differs from the lay goes with it)
+      a.fadeOn = false;
+      if (a.layNow && (pl.grow || pl.pts.some((p) => p.extra))) {
+        const d = drawOut(a, 1, a.layNow.pl, a.layNow.end, a.mixC), J1 = jointsOf(arm, d.pose);
+        if (a.layWas && dt > 0) a.v = Math.min(R.back.top, apart(arm, jointsOf(arm, drawOut(a, 1, a.layWas.pl, a.layWas.end, a.mixC).pose), J1) / dt);
+        a.pl = a.layNow.pl; a.lay = d.made; a.outWas = d.out; a.J = J1;
+        const first = drawBack(a, 0, a.mixC);
+        a.fixFirst.copy(first.first).invert().multiply(pose.first);
+        for (let k = 0; k < pose.bends.length; k++) a.fix[k].copy(first.bends[k]).invert().multiply(pose.bends[k]);
+        a.fadeOn = true; a.fadeT = 0;
+      }
+      a.layNow = a.layWas = null;
       if (blending) { keep(a, a.pose); pose = a.pose; a.fresh = true; }  // (the blend goes on from the next frame)
       showFrom(a, pose);
     }
@@ -508,9 +562,16 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHei
     // standing arm's sway and breath turned its tight bends and swung its end faster than it was drawn)
     a.w = 1 - smooth((a.g - 0.75) / 0.25);
     if (a.g >= 1) { a.mode = 'stand'; a.w = 0; }
+    // (an arm that lay settled is shown with what is left of the difference it began with, over `unsettle` seconds)
+    let shown = pose;
+    if (a.fadeOn) {
+      a.fadeT += dt;
+      const k = smooth(a.fadeT / R.unsettle);
+      if (k < 1) shown = fixed(a, pose, 1 - k, a.mixG); else a.fadeOn = false;
+    }
     // (shown as it is drawn: a lag bend by bend, which once smoothed the arch's closing, swings a coil's end farther
     // and faster than the arm moves)
-    return show(a, pose, 0, dt);
+    return show(a, shown, 0, dt);
   }
   // the pose as it is shown: through a lag of `lag` seconds, bend by bend (none: as it is drawn)
   function show(a, pose, lag, dt) {

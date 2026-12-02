@@ -109,14 +109,17 @@ const RISE_HOOK = 0.45, RISE_CLEAR = 9;
 // short of the point it turns first a little away from the side it winds to, round a circle of radius `entry`, and
 // goes on round the point from where that circle meets the curl's first circle (an S, so its heading never breaks).
 // The arm lies in the sea, carried by the water, low: at the shares `at` of the way it is sunk `sink` of its thickness
-// (its middle line that far under its own radius over the sea's level there); where its curl begins it is sunk
+// (its middle line that far under its own radius over the sea's level there) as it comes down, and once it has lain a
+// moment `laid`: the thick stretch by its stand keeps a third of itself out, the thinner stretch toward its curl
+// settles lower, the sink rising along it, until its back is just awash and the sea's crests wash over it now and
+// then; where its curl begins it is sunk
 // lift[0] of its thickness and comes clear of the water over the curl's first lift[1] metres, to `rest` under its
 // underside where its tip comes down. Under the sea it comes up to its stand from exit[0] behind it and exit[1] down,
 // heading the way it will lie; a point nearer its stand than `near` is taken that far out. The bend that travels
 // along it turns no tighter than a radius of bend[1] times the arm's thickness there (bend[0] metres at the least);
 // the coil of what still stands ahead of it, which hangs back from the stem's lean behind a bend of `coilBend` metres
 // at its root, takes all of it over the last `hangs` metres the bend comes to it.
-const REACH = { end: 0.55, over: 11, curl: 74, hook: 28, feel: 66, radius: [22, 6], entry: 10, arch: 11, at: [0.2, 0.45, 0.72, 0.9], sink: [0.68, 0.66, 0.64, 0.62], lift: [0.6, 22], rest: 0.4, exit: [24, 22], near: 52, bend: [11, 2.1], hangs: 40, coilBend: 20 };
+const REACH = { end: 0.55, over: 11, curl: 74, hook: 28, feel: 66, radius: [22, 6], entry: 10, arch: 11, at: [0.2, 0.45, 0.72, 0.9], sink: [0.68, 0.66, 0.64, 0.62], laid: [0.68, 0.66, 0.86, 0.95], lift: [0.6, 22], rest: 0.4, exit: [24, 22], near: 52, bend: [11, 2.1], hangs: 40, coilBend: 20 };
 // how far short of the point the straight run ends and the end's S begins (the S's circle touches the curl's first
 // circle there: (R + entry)^2 = E^2 + entry^2)
 const ENTRY = Math.sqrt(REACH.radius[0] ** 2 + 2 * REACH.radius[0] * REACH.entry);
@@ -429,6 +432,7 @@ export async function buildPoses(arms, frames, island = ISLAND, pause = null) {
         if (awakeKeep.outside(x, z) < r + 6) { const b = awakeKeep.bearing(x, z), q = awakeKeep.at(b, awakeKeep.line(b) + r + 6); x = q.x; z = q.z; }
         const p = new V3(x, r * (1 - 2 * REACH.sink[i]), z);
         p.r = r;                                                               // (its radius there, for whoever moves it)
+        p.laid = r * (1 - 2 * REACH.laid[i]);                                  // (and how high it lies once it has settled)
         return p;
       });
       const A = new V3(P.x + tx * Lt, radius(REACH.curl) * (1 - 2 * REACH.lift[0]), P.z + tz * Lt);
