@@ -22,7 +22,9 @@
 //   eyes       { L, R: { socket, bone, centre(out), axis(out), radius }, look(point | null), open (1 .. 0 shut) }
 //   iris       the eye under its cornea (look.js makeIris): its uniforms (U.pupil ...)
 //   rock       the head skin's rock asleep (look.js makeRock), or null when the island's files could not be read
-//   lights     the photophores, the night's gloss and the moon's sheen on the wet skin (look.js makeLights)
+//   lights     the photophores, the night's gloss and the moon's sheen on the wet skin, and the arms' wet sheen as they
+//              come out of the sea (look.js makeLights)
+//   wetness    how wet each arm is at each joint (0 .. 1), as handed to its skin every frame
 //   transmit   a uniform: the share of the runtime's light through thin skin kept at this size (0 .. 1)
 //   head       the head's rise (head.js): { rise (metres at full lift), share, set(k) }
 //   measures   the animal's sizes and places in metres, and `back`: the head and mantle as heights over a grid
@@ -41,13 +43,15 @@
 //              flush 0..1   the skin from the island's wet waterline rock to its own colour: the colour runs out from
 //                           the eyes through the rock (passing clouds on the way)
 //              reach        a point on the sea, or null. One standing arm, the one with the shortest way to it round
-//                           the island, reaches for it as an octopus arm does (reach.js): it bows over from its
-//                           stand and a bend runs out along it to its tip, the arm lying out low over the water
-//                           behind the bend, its back up, its end unrolling last and curling round the point, where
-//                           it goes on feeling; it follows the point as it moves, its end first; the others lean a
-//                           little and the eyes follow. On null it is gathered in at once: it rears up from its
-//                           stand, what lies on the water is drawn in, and its end winds up last. It moves from the
-//                           frame it is asked, at a speed that is commanded, not at a clock's
+//                           the island, reaches for it as an octopus arm does (reach.js): it leans toward the point
+//                           from its stand and a bend runs out along it to its tip, the arm lying on the sea behind
+//                           the bend and partly in it, carried by the water, its back up, its end coming down last,
+//                           lifting out of the water and curling round the point, where it goes on feeling; it
+//                           follows the point as it moves, its end first, ploughing the water it lies in; the others
+//                           lean a little and the eyes follow. On null it is gathered in at once: its whole length
+//                           lifts out of the sea, it rears up from its stand, what lay on the water is drawn in, and
+//                           its end winds up last. It moves from the frame it is asked, at a speed that is commanded,
+//                           not at a clock's
 //              eye 0..1     the lids held at that opening (null: they follow wake again)
 //              look         a point the eyes hold instead of the reach point, or null
 //              display      { key: 0..1 } straight to the skin's display keys, over what flush sets; the keys given
@@ -85,7 +89,8 @@
 // rise begins), island (poses.js ISLAND's form: the keep-out while no shore is given), shore ({ heightAt, at }: as
 // setShore), leanMax (degrees the arms that do not reach lean toward the point), reach (reach.js makeReach's options:
 // the rates and times of a reach and of a gathering), sway (how much the standing arms move by themselves: 1), transmit, glowScale, glowRate,
-// glowColor (the photophores at night), backCell (the height grid's cell, metres), cloudW (the passing clouds' pace),
+// glowColor (the photophores at night), wetness ({ lies, dry, run }: when an arm's skin is wet and how it dries; see
+// wetStep), backCell (the height grid's cell, metres), cloudW (the passing clouds' pace),
 // parent (where the group goes; the world's scene when absent).
 //
 // The skin's photophores (display key `glow`) light only in the dark: whoever directs the piece sets
@@ -280,8 +285,35 @@ export async function makeKraken(world, opts = {}) {
   let lastT = null, breathAt = 0;
   const _eye = new V3();
 
+  // ---- the arms' wetness, for the skin's wet sheen (look.js makeLights: wet.set). A joint whose flesh lies in the
+  // sea (its middle under `lies` of its radius over the sea's level) is wet through; out of it, it dries over a few
+  // seconds, sooner high up (dry: [seconds at the sea, seconds at `dry[2]` metres up, that height]), and the water on a
+  // standing column runs down it: a joint is never drier than `run` of the one above it. (`on` false, or the page
+  // switch ?kraken_wet=0: the skin stays dry, for a look without it)
+  const WETNESS = { lies: 0.35, dry: [6, 2.5, 60], run: 0.97, on: world.params?.get?.('kraken_wet') !== '0', ...opts.wetness };
+  const wetness = arms.map((a) => new Float32Array(a.n).fill(WETNESS.on ? 1 : 0));
+  const _gm = new THREE.Matrix4(), _wj = [];
+  function wetStep(dt) {
+    if (!lights?.wet || !(dt > 0)) return;
+    if (!WETNESS.on) { arms.forEach((arm, j) => lights.wet.set(arm, wetness[j])); return; }
+    _gm.compose(group.position, group.quaternion, group.scale);
+    oct.group.updateMatrix();
+    _gm.multiply(oct.group.matrix);
+    arms.forEach((arm, j) => {
+      const J = jointsOf(arm, state.bind ? bind[j] : moves.arm(j).pose, _wj), w = wetness[j];
+      for (let k = 0; k < arm.n; k++) {
+        const y = J[k].applyMatrix4(_gm).y, r = (arm.radius?.[k] ?? 0.012) * arm.size[k] * scale;
+        if (y < r * WETNESS.lies) { w[k] = 1; continue; }
+        const dry = WETNESS.dry[0] + (WETNESS.dry[1] - WETNESS.dry[0]) * smooth(y / WETNESS.dry[2]);
+        w[k] *= Math.exp(-dt / dry);
+      }
+      for (let k = arm.n - 2; k >= 0; k--) if (J[k + 1].y > J[k].y) w[k] = Math.max(w[k], w[k + 1] * WETNESS.run);
+      lights.wet.set(arm, w);
+    });
+  }
+
   const api = {
-    group, mount, motion, eyes, iris, rock, lights, transmit, measures, oct, arms, poses, frame, frames, state, scale, head, stirs,
+    group, mount, motion, eyes, iris, rock, lights, transmit, measures, oct, arms, poses, frame, frames, state, scale, head, stirs, wetness,
     progress: moves.progress, gates: moves.gates, reach, moves,
     set(s = {}) {
       for (const k of ['wake', 'rise', 'flush', 'lift']) if (s[k] != null) state[k] = clamp01(+s[k]);
@@ -321,6 +353,8 @@ export async function makeKraken(world, opts = {}) {
         const m = moves.arm(j);
         applyPose(arm, m.pose, parentQ, m.wave, m.lean);
       });
+      // how wet each arm is along its length, for its skin
+      wetStep(step);
       // a tip in its sleep carries its lights in the dark
       if (lights) {
         const tp = stirNow.tip;

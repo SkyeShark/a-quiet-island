@@ -4,17 +4,18 @@
 // through it (poses.js reachCost); the arm that has the point keeps it until another's way is clearly shorter. A
 // standing arm is in one of three states:
 //   stand   on its stand (this module gives it no pose)
-//   out     on its way to the point, or lying at it. It goes out as an octopus arm does: its base turns to aim (the
-//           arm bows over from the sea toward the point), and a BEND runs out along it from the base to the tip:
-//           behind the bend the arm lies out over the water, ahead of it the rest is carried, still standing,
-//           leaning back, and comes down into the bend, its coil unrolling last onto the water round the point. The
-//           bend leaves the stand while the base is still turning: the two are one move. Laid, the arm is never
-//           still: its end winds in a little too far and eases, lifts now and then and comes down on another place
-//           by the point, a slow wave runs along the rest of it. It follows a point that moves by its end, which
-//           keeps up with the finger; each point of its run follows the one beyond it a little late, round the
-//           stand, so the arm trails behind its own end, swings a little past its line and straightens when the
-//           point stops. A point too far to curl round is felt for: the end lifts off the water toward it, sways,
-//           and dabs down
+//   out     on its way to the point, or lying at it. It goes out as an octopus arm does, in one movement toward the
+//           point: what stands leans toward it from the base and straightens, its coil kept as it stood, while a
+//           BEND runs out along it from the base to the tip: behind the bend the arm lies on the sea and partly in
+//           it, carried by the water; ahead of it the rest is carried on the bend and comes down into it, the coil
+//           last, opening as the bend reaches it, so that only the end lifts from the water to curl round the
+//           point. Laid, the arm is never still: its end winds in a little too far and eases, now and then lifts
+//           slowly, moves over while it is up and is set down on another place by the point, a slow wave runs
+//           along the rest of it. It follows a point that moves by its end, which keeps up with the finger; each
+//           point of its run follows the one beyond it a little late, round the stand, so the arm trails behind its
+//           own end, swings a little past its line and straightens when the point stops, ploughing the water it
+//           lies in. A point too far to curl round is felt for: the end lifts off the water toward it, sways, and
+//           touches down
 //   back    gathered in (poses.js gatherPath), from the moment the finger lifts, which is not the reach run
 //           backwards: it rears up from its stand in a round arch, what still lies on the water is drawn in along
 //           its own line, tip last; it is drawn down into the sea a little farther than it stands, so the arch's
@@ -25,7 +26,8 @@
 //
 // HOW IT IS TIMED. Every pose given here is laid along a path drawn for that frame (poses.js reachPath / gatherPath)
 // from ONE number: how far the move has come (0 .. 1). What the path is drawn from (how far the base has turned,
-// where the bend is, how much of the arm is out of the sea) are fixed shares of that number, overlapping. The number
+// where the bend is, how much of the arm is out of the sea, how far what still stands leans toward the point and has
+// straightened) are fixed shares of that number, overlapping. The number
 // itself is not run by a clock: each frame it is advanced as far as moves the arm's fastest joint the distance its
 // speed allows, and that speed is what is commanded: up from rest at once at a set push, to a top speed, and shed
 // again over the last of the way so that the arm settles onto its place. So an arm starts in the frame it is asked,
@@ -88,20 +90,24 @@ const DEFAULTS = {
   // how fast the step a move takes for each metre its fastest joint goes may grow: by this much a second, as a rate
   // (40: nearly twice in a sixtieth of a second)
   quicken: 40,
-  // the shares of a reach (0 on its stand .. 1 laid) over which the base turns, its first stretch bows down to the
-  // water, the bend runs (from where it leaves the stand), the arm is paid out of the sea, its end is drawn in fine
-  aim: [0, 0.36], down: [0.03, 0.46], leave: 0.1, pay: [0.1, 0.9], draw: [0.2, 0.8],
+  // the shares of a reach (0 on its stand .. 1 laid) over which the base turns, the bend runs (from where it leaves
+  // the stand), the arm is paid out of the sea, its end is drawn in fine, the part still standing straightens
+  aim: [0, 0.36], leave: 0.1, pay: [0.1, 0.9], draw: [0.2, 0.8], straight: [0, 0.2],
+  // radians the part still standing leans toward the point from its base at the most, and the share of a reach by
+  // which it does; the share of its coil's length the bend runs into it over while it opens
+  tip: [0.9, 0.5], unroll: 0.3,
   ease: 0.07,                     // the share of a reach over which the arm leaves (or regains) its stand's own pose
   commit: 0.45,                   // let go before the reach has come this far and the arm draws back
-  bow: 0.3,                       // radians the part still standing tips toward the point while the base turns
-  lean: [0.2, 0.3],               // radians the part still standing leans back: at the least, and more in mid run
-  drag: [0.0009, 0.0018],         // radians a metre it bends back besides: with the base's turn, and more in mid run
   dip: 34,                        // metres more of the arm than stand there that are drawn into the sea on the way back
   coil: [0.86, 1.0],              // over this last part of the gathering the arm settles from the drawn path into its stand
   soft: 0.12,                     // seconds each bend of a gathered arm lags the drawn pose's round the arch's closing (none before or after)
   flick: 0.04,                    // seconds each bend of an arm on its way out lags the drawn pose's (none at its start and end)
   keep: 1.15,                     // the arm that has the point keeps it unless another's way is shorter by this
   far: 22,                        // metres short of the point at which the end has given up curling for feeling toward it
+  // a laid end's touch: seconds it takes to lift, waits up, takes to come down; seconds between one touch's end and
+  // the next (the least, and up to that much more); how fast it moves over while up (1 / seconds); how much higher its
+  // curl rears when up (a share of its arch)
+  touch: [1.2, 0.25, 0.5], touchGap: [0.8, 2.4], touchMove: 2.2, touchLift: 0.8,
 };
 
 export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
@@ -120,7 +126,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     end: new V3(), tr: four(), trV: four(),                // where its end is led, the points its run trails through, their speeds
     usedEnd: new V3(), usedTr: four(), laidJ: null,        // the plan a laid arm was last drawn for, and its joints then
     open: drawn(), pl: null, lay: null, landed: false, landT: 0, outWas: poses.stand[j].above,
-    wind: 1, windV: 0, dabT: 9, dabNext: 0, wan: [0, 0], wanTo: [0, 0], wanX: drawn(), wanZ: drawn(), live: 0, dab: 0,
+    wind: 1, windV: 0, dabT: 9, dabNext: 0, wan: [0, 0], wanTo: [0, 0], wanX: drawn(), wanZ: drawn(), live: 0, dab: 0, touch: 0,
     snap: mk(j), snapScales: new Float32Array(arm.n), m: 1, mv: 0, mrate: 0, fresh: false,   // a blend from the pose it had
     shown: null, shownJ: [],                               // its joints as last shown
     mixA: mk(j), mixB: mk(j), mixC: mk(j), mixD: mk(j), mixE: mk(j), mixF: mk(j), soft: mk(j), softScales: new Float32Array(arm.n),
@@ -268,15 +274,22 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
   // asked this frame's plan falls); lifeOf gives what endPoints takes for a plan, and moves that plan's run points.
   function lifeStep(a, dt, short) {
     a.live = a.landed && a.mode === 'out' ? smooth(a.landT / 0.8) : 0;
-    // feeling round the point: now and then its end lifts, moves over a little and comes down again
+    // feeling round the point: now and then its end lifts slowly, moves over a little while it is up, waits, and is
+    // set down again on the other place, quicker than it rose: a touch (R.touch: seconds up, held, down). An end
+    // that feels for a point out of its reach does the same the other way round: its tip is let down quickly to touch
+    // the water and lifted again slowly
+    const [up, held, down] = R.touch, whole = up + held + down;
     if (a.landed && a.mode === 'out' && a.landT > a.dabNext) {
-      a.dabNext = a.landT + 1.5 + 2.4 * a.rnd(); a.dabT = 0;
+      a.dabNext = a.landT + whole + R.touchGap[0] + R.touchGap[1] * a.rnd(); a.dabT = 0;
       const b = a.rnd() * 6.2832, r = 3 + 6 * a.rnd();
       a.wanTo = [Math.cos(b) * r, Math.sin(b) * r];
     }
     a.dabT += dt;
-    a.dab = a.dabT < 0.45 ? smooth(a.dabT / 0.45) : 1 - smooth((a.dabT - 0.45) / 0.4);
-    a.wan[0] = a.wanX.to(a.wanTo[0], 5.2, dt); a.wan[1] = a.wanZ.to(a.wanTo[1], 5.2, dt);
+    const d = a.dabT;
+    a.dab = d < up ? smooth(d / up) : d < up + held ? 1 : 1 - smooth((d - up - held) / down);
+    a.touch = d < down ? smooth(d / down) : d < down + held ? 1 : 1 - smooth((d - down - held) / up);
+    // (it moves over while it is up)
+    a.wan[0] = a.wanX.to(a.wanTo[0], R.touchMove, dt); a.wan[1] = a.wanZ.to(a.wanTo[1], R.touchMove, dt);
     // as it lands its curl winds in past its rest and eases out again (a spring, lightly damped; in small equal steps)
     for (let n = Math.max(1, Math.ceil(dt * 240)), h = dt / n, i = 0; i < n; i++) { a.windV += (-(a.wind - 1) * 30 - 4.2 * a.windV) * h; a.wind += a.windV * h; }
     a.open.to(smooth(short / R.far), 2.6, dt);
@@ -289,11 +302,11 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     const end = {
       at: [a.wan[0] * live + pl.tx * over, a.wan[1] * live + pl.tz * over],
       wind: clamp(a.wind * (1 + 0.16 * live * s1), 0.6, 2.4),
-      arch: Math.max(0, 1 + 0.3 * live * s2 + 1.1 * dab * live),
+      arch: Math.max(0, 1 + 0.3 * live * s2 + R.touchLift * dab * live),
       open: a.open.x,
       lift: 24 + 7 * s3,
       sweep: 0.5 * Math.sin(0.7 * t + a.ph[3]) + 0.22 * Math.sin(1.6 * t + a.ph[4]),
-      dab: clamp(0.2 + 0.8 * dab + near * (0.4 + 0.3 * s1), 0, 1),
+      dab: clamp(0.2 + 0.8 * a.touch + near * (0.4 + 0.3 * s1), 0, 1),
     };
     // the arm's body on the water: a slow wave along it, and it rides the swell a little
     const amp = [1.0, 2.2, 3.0, 2.4];
@@ -311,13 +324,13 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     const st = a.st, j = a.j, all = whole(a, pl);
     const out = st.above + (all - st.above) * ramp(u, R.pay[0], R.pay[1]);
     let made;
-    if (u >= 1) made = poses.reachPath(j, pl, { aim: 1, down: 1, out, draw: 1, end });
+    if (u >= 1) made = poses.reachPath(j, pl, { aim: 1, out, draw: 1, end });
     else {
-      // (the base's turn starts at once and eases in to its end)
-      const x = clamp((u - R.aim[0]) / (R.aim[1] - R.aim[0]), 0, 1), aim = x * (2 - x);
-      const run = clamp((u - R.leave) / (1 - R.leave), 0, 1), mid = Math.sin(Math.PI * run) ** 2;
-      made = poses.reachPath(j, pl, { aim, down: ramp(u, R.down[0], R.down[1]), bend: (all + 2) * run, out, draw: ramp(u, R.draw[0], R.draw[1]), end,
-        lean: R.lean[0] + R.lean[1] * mid, drag: R.drag[0] * aim + R.drag[1] * mid, bow: R.bow });
+      // (the base's turn and the lean start at once and ease in to their ends)
+      const x = clamp((u - R.aim[0]) / (R.aim[1] - R.aim[0]), 0, 1), aim = x * (2 - x), y = clamp(u / R.tip[1], 0, 1);
+      const run = clamp((u - R.leave) / (1 - R.leave), 0, 1);
+      made = poses.reachPath(j, pl, { aim, bend: (all + 2) * run, out, draw: ramp(u, R.draw[0], R.draw[1]), end,
+        tip: R.tip[0] * y * (2 - y), straight: ramp(u, R.straight[0], R.straight[1]), unroll: R.unroll });
     }
     // (a path drawn with nothing turned yet is the stand to within a metre at the arm's top: the first of the way it
     // is settled out of the stand itself, so that not even that shows)

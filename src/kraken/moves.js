@@ -33,7 +33,8 @@
 // 1st .. 4th standing arm starts up], down: [.. starts under], under: the share of an arm's progress spent gathering
 // under the sea, underSeconds: [seconds that takes on the way up, on the way down], rise: [the spring's rate (1 /
 // seconds), its damping (1: no overshoot)], sink: [the rate going under, how far past `under` it is drawn],
-// late: seconds the arm's end follows behind, free: the progress from which a rising arm may take a reach }).
+// late: seconds the arm's end follows behind, free: the progress from which a rising arm may take a reach, soft:
+// seconds of the lag a rising or sinking arm is shown through }).
 import { THREE } from '../world.js';
 import { mixPose, jointsOf } from './arms.js';
 
@@ -58,7 +59,7 @@ function spring(s, goal, w, z, dt) {
 
 export function makeMoves({ arms, poses, frames, reach, stirs, hash = () => 0.5, opts = {} }) {
   const SWAY = opts.sway ?? 1;
-  const G = { up: [0.001, 0.075, 0.34, 0.62], down: [0.56, 0.77, 0.92, 0.997], under: 0.25, underSeconds: [1.5, 1.0], rise: [1.1, 0.68], sink: [1.6, 0.12], free: 0.9, late: 0.45, ...opts.gates };
+  const G = { up: [0.001, 0.075, 0.34, 0.62], down: [0.56, 0.77, 0.92, 0.997], under: 0.25, underSeconds: [1.5, 1.0], rise: [1.1, 0.68], sink: [1.6, 0.12], free: 0.9, late: 0.45, soft: 0.06, ...opts.gates };
   const standing = poses.stand.map((s) => !!s);
   const mk = () => ({ first: new Q4(), bends: poses.asleep[0].bends.map(() => new Q4()), scales: null });
   const scratch = arms.map(() => ({ a: mk(), b: mk() }));
@@ -115,6 +116,20 @@ export function makeMoves({ arms, poses, frames, reach, stirs, hash = () => 0.5,
   }
   // a standing arm's pose at progress p, its end drawn as the arm was `late` seconds ago
   const share = (p) => (p - G.under) / (1 - G.under);
+  // the pose as it is shown through a lag of `lag` seconds, bend by bend (none: as it is drawn, and the lag's own
+  // pose kept there, so that it comes in with no jump)
+  const shown = arms.map(() => ({ first: new Q4(), bends: poses.asleep[0].bends.map(() => new Q4()), scales: null, room: null }));
+  function soften(j, pose, lag, dt) {
+    const s = shown[j], k = lag > 1e-4 && dt > 0 ? 1 - Math.exp(-dt / lag) : 1;
+    s.first.slerp(pose.first, k);
+    for (let i = 0; i < s.bends.length; i++) s.bends[i].slerp(pose.bends[i], k);
+    if (pose.scales || s.scales) {
+      s.room ??= new Float32Array(arms[j].n).fill(1);
+      for (let i = 0; i < s.room.length; i++) s.room[i] += ((pose.scales ? pose.scales[i] : 1) - s.room[i]) * k;
+      s.scales = s.room;
+    }
+    return k >= 1 ? pose : s;
+  }
   function risingPose(j, sc) {
     const p = progress[j];
     if (p <= G.under) return mixPose(arms[j], poses.asleep[j], poses.low[j], rootFirst(smooth(p / G.under)), sc.a);
@@ -190,6 +205,10 @@ export function makeMoves({ arms, poses, frames, reach, stirs, hash = () => 0.5,
       arms.forEach((arm, j) => {
         const sc = scratch[j];
         let pose = standing[j] ? risingPose(j, sc) : mixPose(arm, poses.asleep[j], poses.up[j], rootFirst(smooth(state.rise)), sc.a);
+        // (a rising or sinking arm is shown through a lag of a few hundredths of a second, which comes in once it is
+        // on its way and is gone by the time it stands: where its end winds tighter than a bone is long, the chain laid
+        // on the drawn path hops a little from one frame to the next, and through the lag that is a turn over a few)
+        if (standing[j]) { const s = share(progress[j]); pose = soften(j, pose, G.soft * smooth(s / 0.15) * (1 - smooth((s - 0.9) / 0.1)), step); }
         // (a tip keeps the sleeping run to its `from` joint, so the whole arm blends to it and only its end moves)
         const tp = stirNow.tip;
         if (tp && tp.j === j && tp.w > 0) pose = mixPose(arm, pose, poses.tipPath(tp.plan, { rise: tp.rise, wind: 1 - 0.5 * tp.open }).pose, tp.w, sc.b);

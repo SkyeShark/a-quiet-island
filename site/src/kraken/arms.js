@@ -120,15 +120,36 @@ export function pen(start, heading, aboral, ds = 0.004) {
     // go on, turning (the least turn, eased in and out along the stretch) until the pen heads along `heading` with
     // its aboral side toward `aboral`: a bend of the arm, no tighter than `radius` (the stretch is as long as the
     // change of heading asks: a twist about the arm's own axis is made over the same stretch and asks no room)
-    turnTo(heading, aboral, radius) {
+    turnTo(heading, aboral, radius, { split = false } = {}) {
       z.crossVectors(x, y);
       const from = new Q4().setFromRotationMatrix(m.makeBasis(x, y, z));
       const hx = heading.clone().normalize(), hy = aboral.clone().addScaledVector(hx, -aboral.dot(hx)).normalize();
-      const length = Math.acos(Math.max(-1, Math.min(1, x.dot(hx)))) * radius * 1.33;
+      const angle = Math.acos(Math.max(-1, Math.min(1, x.dot(hx)))), length = angle * radius * 1.33;
       const turn = from.clone().invert().multiply(f.setFromRotationMatrix(m.makeBasis(hx, hy, z.crossVectors(hx, hy))));
       // (how much of the turn is made by a share u of the stretch: eased over its first and last quarters)
       const ease = (v) => v * v * v - 0.5 * v * v * v * v;
       const made = (u) => (u <= 0.25 ? ease(u / 0.25) / 3 : u >= 0.75 ? 1 - ease((1 - u) / 0.25) / 3 : 1 / 6 + (u - 0.25) / 0.75);
+      if (split) {
+        // the heading turned in the plane of the two headings (the least turn of the heading alone), and the twist
+        // about the arm's own axis made beside it over the same stretch: the bend then lies in that plane, where a
+        // turn of the whole frame at once would swing the heading out of it while it twists
+        const x0 = x.clone(), y0 = y.clone(), axis = new V3().crossVectors(x0, hx);
+        if (axis.lengthSq() < 1e-12) axis.copy(z); axis.normalize();
+        const yEnd = y0.clone().applyQuaternion(q.setFromAxisAngle(axis, angle));
+        const twist = Math.atan2(new V3().crossVectors(yEnd, hy).dot(hx), yEnd.dot(hy));
+        const at = (u, xo, yo) => { const k = made(u); q.setFromAxisAngle(axis, angle * k); xo.copy(x0).applyQuaternion(q); yo.copy(y0).applyQuaternion(q); yo.applyAxisAngle(xo, twist * k); };
+        const xm = new V3(), ym = new V3();
+        for (let done = 0; done < length - 1e-12;) {
+          const step = Math.min(length - done, ds - past);
+          at((done + 0.5 * step) / length, xm, ym);
+          p.addScaledVector(xm, step);
+          at((done + step) / length, x, y);
+          past += step; done += step;
+          if (past >= ds - 1e-9) mark();
+        }
+        if (length < 1e-12) { y.applyAxisAngle(x, twist); }
+        return api;
+      }
       for (let done = 0; done < length - 1e-12;) {
         const step = Math.min(length - done, ds - past);
         f.copy(from).multiply(q.identity().slerp(turn, made((done + 0.5 * step) / length)));

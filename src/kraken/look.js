@@ -17,6 +17,8 @@
 //            wave that can run out over them from the eyes (`wave`, lit in the dark even where the display has them
 //            dark); one arm's end lit by itself (a tip that comes up in its sleep); the wet skin glossier in the dark,
 //            and the moon's own sheen on it, so that the animal reads as a body from far off and not only as lights.
+//            By day and night alike, an arm just out of the sea is wet: darker and glossier, drying over seconds, the
+//            water running down a standing column in streaks (`wet.set`: how wet each joint is, from index.js).
 //
 // Everything reads the creature's bind pose (positionGeometry, normalGeometry: the patterns ride the skin), in its own
 // units; `scale` is metres per unit.
@@ -329,21 +331,27 @@ export function makeIris(oct, body, opts = {}) {
 // gloss; the moon on the wet skin; one arm's end lit by itself (a tip that comes up in its sleep). arms: arms.js
 // readArms(). moon: the sheen's strengths ({ body, fill, spec, back, rim, power }); graze: the roughness the arms' skin
 // is taken to have where it faces the sky and is seen along its length.
-// Returns { U: { wave, waveAmp, sheen, moon, moonHead, moonDir, moonUp, tipArm, tipFrom, tipGlow }, aim(world),
-// armIndex(arm), alongArm(arm, joint) }.
-export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lift = 0, ring = 13, ringAngle = 64, ringSize = 0.5, ringGlow = 0.35, rowGap = 1.15, cover = 0.85, suckers = 0.15, moon = {}, graze = 0.74 } = {}) {
+// wetSkin: the wet sheen's strengths ({ dark: how much darker wet skin is, gloss: its roughness against dry, streak:
+// the roughness in the streaks of water running down it }).
+// Returns { U: { wave, waveAmp, sheen, moon, moonHead, moonDir, moonUp, tipArm, tipFrom, tipGlow, wet }, aim(world),
+// armIndex(arm), alongArm(arm, joint), wet: { set(arm, perJoint) } }.
+const WET_PLACES = 16;                                       // the places along an arm its wetness is handed in at
+export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lift = 0, ring = 13, ringAngle = 64, ringSize = 0.5, ringGlow = 0.35, rowGap = 1.15, cover = 0.85, suckers = 0.15, moon = {}, graze = 0.74, wetSkin = {} } = {}) {
   const G = oct.uniforms || {};
   if (!G.glow || !G.glowColor || !G.t) return null;
   const {
-    uniform, positionGeometry, normalGeometry, float, vec2, vec3, mix, smoothstep, clamp, max, min, abs, sqrt, exp, sin,
-    atan, acos, dot, normalize, length, floor, fract, mx_cell_noise_float, mx_noise_float, normalWorld, positionWorld,
+    uniform, uniformArray, positionGeometry, normalGeometry, float, int, vec2, vec3, mix, smoothstep, clamp, max, min, abs, sqrt, exp, sin,
+    atan, acos, dot, normalize, length, floor, fract, mod, mx_cell_noise_float, mx_noise_float, normalWorld, positionWorld,
     cameraPosition, normalView, positionViewDirection,
   } = THREE;
   const U = {
     wave: uniform(-1000), waveAmp: uniform(0), sheen: uniform(0),
     moon: uniform(0), moonHead: uniform(0), moonDir: uniform(new V3(0, 1, 0)), moonUp: uniform(1),
     tipArm: uniform(-100), tipFrom: uniform(0), tipGlow: uniform(0),
+    // how wet each arm is at WET_PLACES places from its root to its tip (0 dry .. 1 just out of the sea), by its sector
+    wet: uniformArray(new Array(arms.length * WET_PLACES).fill(0), 'float'),
   };
+  const WET = { dark: 0.8, gloss: 0.45, streak: 0.12, ...wetSkin };
   const v3 = (v) => vec3(v.x, v.y, v.z);
   const head = meshOf(oct, (n) => /head/.test(n)), arm = meshOf(oct, (n) => /arms/.test(n));
   const p = positionGeometry, n = normalize(normalGeometry);
@@ -462,7 +470,20 @@ export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lif
     // beaded): it keeps its gloss where it faces the eye and loses the mirror. Upright skin is as it was.
     const skyward = smoothstep(0.3, 0.8, normalWorld.y).mul(float(1).sub(smoothstep(0.12, 0.6, normalView.dot(positionViewDirection).clamp(0, 1))));
     const wetRough = m.roughnessNode.mul(mix(float(1), float(0.6), U.sheen));
-    m.roughnessNode = mix(wetRough, wetRough.max(graze), skyward);
+    // WET SKIN. How wet this place is: its arm's wetness (by the arm's sector), between the two places along it that
+    // it lies between. Wet skin is darker (the water's film) and glossier; on a standing column the water runs down
+    // it (toward the arm's root) in narrow streaks, glossier still, that move a few metres a second. Skin that faces
+    // the sky and is seen along its length keeps the graze's roughness (the mirror of the sky it would otherwise show
+    // read as pale lilac over a lying arm's whole top)
+    const along = s.div(a0.jointLen).clamp(0, 1).mul(WET_PLACES - 1), i0 = floor(along).min(WET_PLACES - 2), wf = along.sub(i0);
+    const row = mod(sectorOf(dx, dz).add(arms.length), arms.length).mul(WET_PLACES);
+    const wet = mix(U.wet.element(int(row.add(i0))), U.wet.element(int(row.add(i0).add(1))), wf).clamp(0, 1).toVar();
+    const roundM = psi.mul(rad).mul(S);                     // metres round the arm from its back
+    const streak = smoothstep(0.62, 0.82, mx_noise_float(vec3(roundM.div(1.6), s.mul(S / 14).add(G.t.mul(0.28)), sectorOf(dx, dz).mul(5.3))).mul(0.5).add(0.5));
+    const open = float(1).sub(skyward);
+    const grazed = mix(wetRough, wetRough.max(graze), skyward);
+    m.roughnessNode = mix(grazed, mix(grazed.mul(WET.gloss), float(WET.streak), streak.mul(wet)), wet.mul(open));
+    m.colorNode = vec3(m.colorNode.xyz).mul(mix(float(1), float(WET.dark), wet));
     m.needsUpdate = true;
 
     // the suckers' pale discs (their masks pack's B: rim 1, disc 0.66, cup 0.33, wall 0), read from the creature's own
@@ -480,6 +501,11 @@ export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lif
     }
   }
   const cx0 = arms.length ? arms.reduce((s, a) => s + a.root.x, 0) / arms.length : 0, cz0 = arms.length ? arms.reduce((s, a) => s + a.root.z, 0) / arms.length : 0;
+  const a0 = arms[0];
+  const alongArm = (a, joint) => {
+    const k = Math.max(0, Math.min(a.n - 1, joint)), x = a.root.x + a.out.x * a.at[k] - cx0, z = a.root.z + a.out.z * a.at[k] - cz0;
+    return Math.max(0, Math.hypot(x, z) - Math.hypot(a.root.x - cx0, a.root.z - cz0));
+  };
   return {
     U,
     // where the moon stands, for the sheen: the sky's own moon (its place moves smoothly through dusk, while the
@@ -493,9 +519,19 @@ export async function makeLights(oct, body, arms, Bestiary, { scale, offset, lif
     },
     // an arm's sector (tipArm's value for it), and how far along it one of its joints lies at the bind (tipFrom's)
     armIndex: (a) => Math.floor((a.azimuth * arms.length) / (2 * Math.PI)),
-    alongArm: (a, joint) => {
-      const k = Math.max(0, Math.min(a.n - 1, joint)), x = a.root.x + a.out.x * a.at[k] - cx0, z = a.root.z + a.out.z * a.at[k] - cz0;
-      return Math.max(0, Math.hypot(x, z) - Math.hypot(a.root.x - cx0, a.root.z - cz0));
+    alongArm,
+    // how wet an arm is: perJoint[k] (0 .. 1) for each of its joints, handed to the skin at its places along it
+    wet: {
+      set(a, perJoint) {
+        const row = (((Math.floor((a.azimuth * arms.length) / (2 * Math.PI)) % arms.length) + arms.length) % arms.length) * WET_PLACES;
+        const at = a.wetAt ??= Array.from({ length: a.n }, (_, k) => alongArm(a, k) / a0.jointLen * (WET_PLACES - 1));
+        const arr = U.wet.array;
+        for (let i = 0, k = 0; i < WET_PLACES; i++) {
+          while (k < a.n - 2 && at[k + 1] < i) k++;
+          const u = Math.min(1, Math.max(0, (i - at[k]) / Math.max(1e-6, at[k + 1] - at[k])));
+          arr[row + i] = perJoint[k] + (perJoint[k + 1] - perJoint[k]) * u;
+        }
+      },
     },
   };
 }
