@@ -20,6 +20,10 @@
 //   body         the water's own colour under sun and sky irradiance, more of it through backlit crests; over a
 //                shallow bottom the bottom's colour through the water
 //   lights       the animal's lit flesh at night, mirrored by the facets and lighting the water near it
+//   flesh        the animal's arms over the water (flesh.js): the key light's shade under them (no glitter, no sunlit
+//                colour in the water there), the flesh itself mirrored by the facets in place of the sky (the dark
+//                smear under and in front of a body low over water), the sky it hides from the water under it, white
+//                water along flesh that lies in the sea, rings where its water still drips
 //   foam         whitecaps where the fold measure, held over time, has dropped, broken up by a cellular lace texture;
 //                white water (churned at a shore, by the bodies, by the spray) cut from a froth texture read at four
 //                sizes: masses with dark water between them, rims frayed into lace, lobes and grains with a relief the
@@ -29,6 +33,7 @@
 //   distance     fades to exactly what the sky dome draws behind that pixel
 import { THREE } from '../world.js';
 import { WGSL_CELL, cellOffset } from './spectrum.js';
+import { fleshOver } from './flesh.js';
 
 // ---- the lattice (shared by both stages and by the processor) ---------------------------------------------------------
 const SKEW = 0.57735027, STRETCH = 1.15470054;
@@ -100,12 +105,13 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
   const {
     Fn, texture, uniform, varying, instanceIndex, positionGeometry, positionWorld, cameraPosition, cameraViewMatrix,
     float, int, vec2, vec3, vec4, floor, abs, max, min, exp, exp2, log, log2, sqrt, pow, sin, cos, dot, mix, select, clamp, smoothstep, step,
-    normalize, length, reflect, dFdx, dFdy, pmremTexture, Loop,
+    normalize, length, reflect, dFdx, dFdy, pmremTexture, Loop, If,
   } = THREE;
   const fCell = (...a) => (cellFn ??= THREE.wgslFn(WGSL_CELL))(...a);
   const sat = (x) => clamp(x, 0, 1);
   const skySystem = world.sky?._internals?.sky ?? null;                   // the engine's sky, for its colours and its cloud shadows
   const { bed = null, local = null, ripples = null } = layers;
+  const flesh = U.flesh ?? null;                                          // the animal's arms over the sea (flesh.js)
   // the local layer at a world point: (dx, height, dz, foam), faded out toward its window's rim
   const localNode = local ? texture(local.texture) : null;
   const localAt = (xz, level = 0) => {
@@ -251,6 +257,46 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     return vec4(slope, variance, held);
   })();
 
+  // The facets a pixel shows, from the mean slope there and the slope variance the textures could not resolve: the
+  // normal (a facet the eye can see never faces away from it), its cosine to the eye, the facets' statistics, and the
+  // mirrored ray about the mean VISIBLE facet.
+  // (cosines are held to [0, 1]: a dot product of unit vectors can round past 1, and every power of 1 minus one of
+  // them would then take a negative base, which is a NaN that the finishing chain's bloom spreads over the picture)
+  const facing = (V, slope, variance) => {
+    const N0 = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
+    const N = normalize(N0.add(V.mul(max(float(0.03).sub(dot(N0, V)), 0)))).toVar();
+    const nv = clamp(dot(N, V), 0.02, 1).toVar();
+    // `variance` is the mean square slope over both axes; the facet statistics want it per axis
+    const s2 = max(variance.mul(0.5), 1e-4).toVar(), s1 = sqrt(s2).toVar();
+    const a = nv.div(sqrt(max(nv.mul(nv).oneMinus(), 1e-4))).toVar();          // tangent of the eye's height above the facet plane
+    const x = a.div(s1).toVar();
+    const cdf = float(1).sub(erfc(x.mul(0.70710678)).mul(0.5)).toVar();
+    const pdf = exp(x.mul(x).mul(-0.5)).mul(0.39894228);
+    const lean = s2.mul(cdf).div(a.mul(cdf).add(s1.mul(pdf))).toVar();         // mean slope of the visible facets toward the eye
+    const side = V.sub(N.mul(nv)).div(max(sqrt(nv.mul(nv).oneMinus()), 1e-3));
+    const Nv = normalize(N.add(side.mul(lean))).toVar();
+    const R0 = reflect(V.negate(), Nv).toVar();
+    const R = normalize(vec3(R0.x, max(R0.y, 0.02), R0.z)).toVar();
+    return { N0, N, nv, s2, s1, R };
+  };
+
+  // Rings where water falls into the sea: the slope of them at a point. Every cell of two grids throws one ring after
+  // another from a place of its own; a ring runs out as a short train of ripples and is gone before the next.
+  const dripRings = (xz, T) => {
+    const sum = vec2(0).toVar();
+    for (const [size, rate, seed, wave] of [[2.7, 0.62, 11, 0.62], [4.3, 0.41, 47, 0.95]]) {
+      const q = xz.div(size).add(seed * 0.37).toVar(), id = floor(q).toVar();
+      const h = fCell(id, float(seed)).toVar();
+      const d = q.sub(id).sub(0.5).sub(h.sub(0.5).mul(0.5)).mul(size).toVar();
+      const far = max(length(d), 1e-3).toVar();
+      const life = T.mul(rate).add(h.x.mul(7.3)).add(h.y.mul(3.1)).fract().toVar();
+      const from = far.sub(life.mul(size * 0.5)).toVar();
+      const train = exp(from.mul(from).div(wave * wave * 0.7).negate()).mul(life.oneMinus().mul(life.oneMinus())).mul(smoothstep(0, 0.07, life));
+      sum.addAssign(d.div(far).mul(cos(from.mul(6.2831853 / wave)).mul(train)));
+    }
+    return sum;
+  };
+
   const shadeGraph = (v, field) => Fn(() => {
     const P = positionWorld;
     const toEye = cameraPosition.sub(P).toVar();
@@ -260,6 +306,8 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const waves = vec4(field).toVar();
     const held = waves.w;
     const T = U.seconds;
+    // how much of the water a pixel spans, metres
+    const footprint = max(length(dFdx(rest)), length(dFdy(rest))).toVar();
 
     // ---- churned water: the foam the shore, the bodies in the sea and the falling spray make. Read before the
     // facets, because churned water is rough and boils in lumps a metre or two across.
@@ -298,6 +346,27 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
       afloat.subAssign(fall.div(max(steep, 1e-4)).mul(run));
     }
     if (local) churned.assign(max(churned, sat(localAt(rest).w.mul(U.localFoam))));
+    // ---- the animal's flesh over the water here (flesh.js), asked with the facets as the sea alone gives them: its
+    // shade, the sky it hides, how much of the mirrored lobe it fills, the wash where it meets the water, its drips
+    const ringSlope = vec2(0).toVar(), ringRough = float(0).toVar();
+    let over = null;
+    if (flesh) {
+      const pre = facing(V, waves.xy, waves.z.add(churned.mul(U.churnRough)));
+      // (how far the wash reaches along flesh in the water: a slow unevenness that drifts)
+      const lap = foamMap.sample(rest.div(23).add(vec2(T.mul(9 / 1024), T.mul(-7 / 1024)))).r.toVar();
+      over = fleshOver(flesh, { P, L: lightDir, R: pre.R, s1: pre.s1, nv: pre.nv, lap });
+      if (opts.debug === 'flesh') return vec4(over.shade, over.sky, over.mirror, 1);
+      if (opts.debug === 'wash') return vec4(over.wash, over.drip, churned, 1);
+      churned.assign(max(churned, over.wash.mul(U.fleshWash).mul(0.9)));
+      // rings where its water falls into the sea: drawn while a pixel can hold a ripple; beyond that the water there
+      // is only rougher
+      const dripping = over.drip.mul(U.fleshDrip).toVar();
+      If(dripping.greaterThan(0.01), () => {
+        const drawn = sat(float(1.6).sub(footprint.div(0.22)));
+        ringSlope.assign(dripRings(rest, T).mul(dripping).mul(drawn).mul(0.42));
+        ringRough.assign(dripping.mul(drawn.oneMinus()).mul(0.03));
+      });
+    }
     // ---- white water: the churned coverage cut from the froth texture, read at four sizes in the water's own
     // coordinates. Its masses are two sizes of the cloudy field, drifting slowly against each other so that they
     // merge and part; the water is white where that stands above the line which leaves the coverage's share of it
@@ -333,7 +402,6 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const net = smoothstep(mesh, mesh.add(0.12), f2.b.mul(0.6).add(f1.b.mul(0.4))).mul(sat(churned.mul(5))).mul(bubbles.mul(0.7).add(0.55)).min(1);
     // (where a pixel spans several masses the white is drawn at its share instead, so the farthest white water keeps
     // its brightness)
-    const footprint = max(length(dFdx(rest)), length(dFdy(rest)));
     const resolved = sat(float(2).sub(footprint.div(3))).toVar();
     const white = mix(share, max(masses, net), resolved).mul(sat(churned.mul(6))).toVar();
     // how much foam lies under a white pixel (the net's thin lines .. a deep lobe), and the water full of fine bubbles
@@ -349,17 +417,8 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const boilAt = (o) => foamMap.sample(rest.add(o).div(14.3).add(vec2(T.mul(31 / 1024), T.mul(-19 / 1024)))).r;
     const boil = vec2(boilAt(vec2(0.25, 0)).sub(boilAt(vec2(-0.25, 0))), boilAt(vec2(0, 0.25)).sub(boilAt(vec2(0, -0.25))))
       .mul(2).mul(U.churnBoil).mul(churned);
-    const slope = waves.xy.add(boil), variance = waves.z.add(churned.mul(U.churnRough));
-
-    const N0 = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
-    // a facet the eye can see never faces away from it
-    const N = normalize(N0.add(V.mul(max(float(0.03).sub(dot(N0, V)), 0)))).toVar();
-    // (cosines are held to [0, 1]: a dot product of unit vectors can round past 1, and every power below of 1 minus
-    // one of them would then take a negative base, which is a NaN that the finishing chain's bloom spreads over the
-    // whole picture)
-    const nv = clamp(dot(N, V), 0.02, 1).toVar();
-    // `variance` is the mean square slope over both axes; the facet statistics below want it per axis
-    const s2 = max(variance.mul(0.5), 1e-4).toVar(), s1 = sqrt(s2).toVar();
+    const slope = waves.xy.add(boil).add(ringSlope), variance = waves.z.add(churned.mul(U.churnRough)).add(ringRough);
+    const { N0, N, nv, s2, s1, R } = facing(V, slope, variance);
 
     if (opts.debug === 'normal') return vec4(N0.xzy.mul(vec3(0.5, 0.5, 0.5)).add(vec3(0.5, 0.5, 0)), 1);
     if (opts.debug === 'variance') return vec4(vec3(s2.mul(20)), 1);
@@ -370,26 +429,25 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
 
     // ---- reflection of the sky
     const fresnel = float(0.02).add(pow(nv.oneMinus(), exp(s1.mul(-2.69)).mul(5)).div(pow(s1, 1.5).mul(22.7).add(1)).mul(0.98)).toVar();
-    const a = nv.div(sqrt(max(nv.mul(nv).oneMinus(), 1e-4))).toVar();          // tangent of the eye's height above the facet plane
-    const x = a.div(s1).toVar();
-    const cdf = float(1).sub(erfc(x.mul(0.70710678)).mul(0.5)).toVar();
-    const pdf = exp(x.mul(x).mul(-0.5)).mul(0.39894228);
-    const lean = s2.mul(cdf).div(a.mul(cdf).add(s1.mul(pdf))).toVar();         // mean slope of the visible facets toward the eye
-    const side = V.sub(N.mul(nv)).div(max(sqrt(nv.mul(nv).oneMinus()), 1e-3));
-    const Nv = normalize(N.add(side.mul(lean))).toVar();
-    const R0 = reflect(V.negate(), Nv).toVar();
-    const R = normalize(vec3(R0.x, max(R0.y, 0.02), R0.z)).toVar();
     const rough = clamp(pow(s2.mul(2), 0.25), 0.04, 1).toVar();
     // The sun's light on the facets is the glitter's (below). In the prefiltered sky the sun's disc is smeared into a
     // wide bright glow, which the mirror would add a second time as a grey wash over the whole glitter: the mirror is
     // held to a few times what the sky itself draws there without the sun (clouds stay brighter than blue sky).
-    const skyMirror = mirror ? min(pmremTexture(mirror.texture, R, rough), skyBehind(R, false).mul(U.envClamp).add(0.02)) : skyBehind(R);
+    const skyOnly = mirror ? min(pmremTexture(mirror.texture, R, rough), skyBehind(R, false).mul(U.envClamp).add(0.02)) : skyBehind(R);
     const skyAverage = (mirror ? pmremTexture(mirror.texture, vec3(0, 1, 0), float(1)) : skyBehind(vec3(0, 1, 0))).toVar();
 
-    // ---- the key light on the facets
+    // ---- the key light on the facets: none where the animal's flesh stands in its way
     const L = lightDir;
     const up = smoothstep(-0.02, 0.06, L.y);
-    const E = vec3(lightColor).mul(up).mul(v.sunlit).toVar();
+    const unshaded = vec3(lightColor).mul(up).mul(v.sunlit).toVar();
+    const E = (over ? unshaded.mul(mix(float(1), over.shade, U.fleshShade)) : unshaded).toVar();
+    // the sky's light on the water, less what the flesh over it hides
+    const open = over ? mix(float(1), over.sky, U.fleshSky).toVar() : float(1);
+    // What the facets mirror: the sky, and in the share of their lobe that the flesh fills, the flesh: wet skin, its
+    // lower side, lit by the key light as far as it faces it and by the sky and the sea beside it (or the island's
+    // rock and wood, where it is the island that stands there).
+    const fleshSeen = over ? mix(vec3(U.fleshColor), vec3(U.groundColor), over.rock).mul(unshaded.mul(over.sun).mul(0.9).add(skyAverage.mul(Math.PI * 0.4))).div(Math.PI) : null;
+    const skyMirror = over ? mix(skyOnly, fleshSeen, sat(over.mirror.mul(U.fleshMirror))) : skyOnly;
     // the half vector (safe where the eye looks straight away from the light and V + L vanishes)
     const VL = V.add(L).toVar();
     const Hh = VL.div(max(length(VL), 1e-4)).toVar();
@@ -426,7 +484,7 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const glitter = sheen.mul(mix(float(1), twinkle, U.glintAmount)).mul(U.glitterGain);
 
     // ---- the water itself
-    const down = E.mul(max(L.y, 0)).add(skyAverage.mul(Math.PI)).toVar();        // irradiance on the sea
+    const down = E.mul(max(L.y, 0)).add(skyAverage.mul(Math.PI).mul(open)).toVar();   // irradiance on the sea
     const crest = sat(P.y.div(U.crestHeight));
     const through = pow(max(dot(L, V.negate()), 0), 4).mul(pow(sat(dot(L, N).mul(-0.5).add(0.5)), 3)).mul(crest).mul(U.crestGlow)
       .add(nv.mul(nv).mul(max(L.y, 0)).mul(U.bodyGlow));
@@ -435,7 +493,11 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     // colour lost over its own length of water (red first), so the water over the rock turns olive and brown and over
     // the animal's back takes its red-brown.
     if (bed) {
-      const Tw = exp(vec3(water).mul(-2).div(U.shallowReach)).toVar();
+      // (where the animal's back stands ABOVE the water at a pixel of sea, it is not a bottom under the water but an
+      // overhang: the depth layer holds the head as its highest surface over each node of a 2 m grid, so where the head
+      // bulges out over the water, open water beside it took the tint of skin at no depth, in the grid's steps)
+      const overhang = smoothstep(0.2, 1, under.x.sub(P.y)).mul(under.y);
+      const Tw = exp(vec3(mix(water, float(20), overhang)).mul(-2).div(U.shallowReach)).toVar();
       const bottom = mix(vec3(U.rockColor), vec3(U.skinColor), under.y);
       body = mix(body, bottom.mul(down).div(Math.PI), Tw);
     }
@@ -482,7 +544,7 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     // both kinds of foam are lit by the key light and the sky, and at night by the moon as the sky shows it on its own
     // clouds (moonWhite) and by the animal
     const key = E.mul(mix(float(1), U.moonWhite, U.night)).toVar();
-    const fill = skyAverage.mul(Math.PI).toVar();
+    const fill = skyAverage.mul(Math.PI).mul(open).toVar();
     const animal = vec3(U.glowColor).mul(glowNear.mul(U.glowScatter).mul(12)).toVar();
     const capsLit = vec3(U.foamColor).mul(lace.mul(0.5).add(0.5)).mul(key.mul(nl.mul(0.75).add(0.25)).add(fill).add(animal)).div(Math.PI);
     // (a mass of foam is grains: the pits between its coarsest grains are dark and wet, and the grains' tops glint)

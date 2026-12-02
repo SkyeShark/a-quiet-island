@@ -24,7 +24,8 @@
 // How it is made: spectrum.js (the wave model), cascades.js (the transforms), surface.js (mesh and shading), bed.js
 // (the depth layer), local.js (the local layer), veil.js (water running down what comes out of the sea), sheets.js
 // (the curtains of water that fall from the animal's arms), spray.js (white water thrown off what comes out of the
-// sea, falling back in), ripples.js (the rings of a touch).
+// sea, falling back in), ripples.js (the rings of a touch), flesh.js (the animal's arms as the sea sees them: what
+// shades the water, is mirrored in it, hides the sky from it, lies in it and drips into it).
 //
 // Two layers know about the bodies in the sea. Both are textures anchored in the world, so they sit where the piece's
 // action is and cost nothing elsewhere.
@@ -53,15 +54,17 @@ import { makeLocal, MAX_BODIES } from './local.js';
 import { makeVeil } from './veil.js';
 import { makeSpray } from './spray.js';
 import { makeRipples } from './ripples.js';
-import { makeSheets, MAX_SHADES, SHEET_ARMS, SHEET_JOINTS } from './sheets.js';
+import { makeSheets, SHEET_ARMS, SHEET_JOINTS } from './sheets.js';
+import { makeFlesh } from './flesh.js';
 
 // A tier: the patch size N, how many waves the shortest (nHi) and longest (nLo, one entry per band) wavelength of a
 // band fit across its patch, the mesh (quads across a ring, rings, the innermost quad in metres), texture filtering,
 // the depth layer's texels across its window, the local layer's cells across and their size (metres), the spray's
-// pieces, the curtains' stations along an arm's flank and their rows.
+// pieces, the curtains' stations along an arm's flank and their rows, the most capsules the animal's flesh is
+// handed to the sea as.
 export const TIERS = {
-  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48] },
-  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, local: 256, localCell: 3, spray: 8192, sheet: [42, 32] },
+  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48], flesh: 64 },
+  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, local: 256, localCell: 3, spray: 8192, sheet: [42, 32], flesh: 36 },
 };
 // the sea's pictures of real white water (assets/ocean/): falls.webp tiles (r a waterfall's streaks, g a bursting
 // wave's dense spray, b its drops and strands), pieces.webp holds 48 pieces of that burst (16 a channel)
@@ -173,15 +176,19 @@ export async function makeOcean(world, options = {}) {
     // factor to stand with those clouds instead of reading as grey
     moonWhite: uniform(4),
     aeratedColor: uniform(new THREE.Color(0.20, 0.25, 0.245)),    // water full of fine bubbles round white water: a milky grey, a little green
+    // the animal's flesh over the sea (flesh.js): its colour as the water mirrors it (wet skin, its lower side); how
+    // much of its shade, of the sky it hides, of its mirror image, of the wash along it and of the rings its drips
+    // make the sea shows (1: as worked out; 0: none)
+    fleshColor: uniform(new THREE.Color(0.36, 0.15, 0.10)),
+    groundColor: uniform(new THREE.Color(0.15, 0.12, 0.08)),     // an island as the water mirrors it: red rock under dark wood
+    fleshShade: uniform(1), fleshSky: uniform(1), fleshMirror: uniform(1), fleshWash: uniform(1), fleshDrip: uniform(1),
   };
   const glowData = Array.from({ length: MAX_GLOW * 2 }, () => new THREE.Vector4());
   U.glowSegments = uniformArray(glowData, 'vec4');
-  // the stretches of the animal's arms out of the water, which shade the water in the air under them from the key
-  // light: (a, radius), (b, 0) in the world
-  const shadeData = Array.from({ length: MAX_SHADES * 2 }, () => new THREE.Vector4());
-  U.shadeSegments = uniformArray(shadeData, 'vec4');
-  U.shadeCount = uniform(0, 'int');
-  let shades = 0;
+  // the animal's arms out of the water as capsules, for everything the sea makes of them: the shade on the water and
+  // on the water in the air, the mirror image, the wash, the dent of flesh that lies in the sea
+  const flesh = makeFlesh({ budget: tier.flesh });
+  U.flesh = flesh.U;
   let foamRecoverRate = 0.12;                                     // how fast the held fold measure lets go, per second
   let P = null, wavesDirty = true, now = 0;
   const applyState = () => {
@@ -204,7 +211,7 @@ export async function makeOcean(world, options = {}) {
   const cas = makeCascades({ N, bands, U });
   // the two layers: the bottom where the bodies are, and the water they move (both idle until they are given bodies)
   const bed = makeBed(world, { size: tier.bed, cascades: cas.cascades });
-  const local = makeLocal(world, { N: tier.local, cell: tier.localCell, centre: opts.localCentre ?? [0, 0], U, bed });
+  const local = makeLocal(world, { N: tier.local, cell: tier.localCell, centre: opts.localCentre ?? [0, 0], U, bed, flesh: flesh.U });
   // the rings of a touch (ripples.js): read straight by the surface, so they are the same on every tier
   const ripples = makeRipples(world);
   // (?sea_look=foam|normal|... shows one quantity instead of the shaded sea in any page, for looking at the layers)
@@ -328,15 +335,24 @@ export async function makeOcean(world, options = {}) {
   //   - where the sea closes over it: a stretch of arm passing down through the surface only wears its collar; the
   //     moment the last of it is under (a joint goes under with no joint beside it still out) the water closes over
   //     that stretch: the hollow it leaves, a front of white water converging on it, a low boil where the front
-  //     meets, the hollow's rebound and the rings it sends out, foam left behind (closeOver, below).
+  //     meets, the hollow's rebound and the rings it sends out, foam left behind (closeOver, below);
+  //   - the flesh itself, out of the water or through its surface, as capsules (flesh.js): what shades the sea, is
+  //     mirrored in it and hides the sky from it, the wash along flesh that lies in the water and the dent it presses
+  //     into the local layer (its furrow, bow wave and wake, and the surface closing when it lifts), the rings where
+  //     its water still drips. Flesh whose underside has lain in the sea is wet below even if its middle never went
+  //     under, and pours when it lifts; lying in the water it throws water up where it comes down on the sea or
+  //     ploughs through it; and each time an arm's end comes down on the water it sends out a ring.
   // (drain: the seconds over which what a joint carries runs off; dry: the share left when it has stopped pouring, so a
   // pour ends about three seconds after its stretch comes out instead of thinning for ever: on flesh metres thick, even
   // a few hundredths of the first rush is still a visible stream; together: joints that went under within this many
   // seconds of each other are one stretch for the sea to close over)
-  // (pour, fling, foot, ring: pieces of spray a second a stretch of arm seven metres thick sheds beside its curtains,
-  // throws off when it moves fast, throws up where its curtains land, and throws up at its waterline)
+  // (pour, fling, foot, ring, plough: pieces of spray a second a stretch of arm seven metres thick sheds beside its
+  // curtains, throws off when it moves fast, throws up where its curtains land, throws up at its waterline, and
+  // throws up along itself as it lies in the water and moves)
   // (run: a joint that went under within this many seconds of the one beside it is the same run of closing)
-  const WET = { soak: 1.0, drain: 1.4, dry: 0.12, pour: 12, fling: 70, foot: 34, ring: 110, out: 0.25, under: -0.25, together: 0.6, run: 2.5 };
+  // (drips: the seconds over which flesh out of the sea goes on dripping once its pour has run out, for the rings its
+  // drips make on the sea)
+  const WET = { soak: 1.0, drain: 1.4, dry: 0.12, pour: 12, fling: 70, foot: 34, ring: 110, plough: 18, out: 0.25, under: -0.25, together: 0.6, run: 2.5, drips: 5 };
   // The sea closing over a stretch of flesh (from a to b on the surface, `radius` thick, going down at `down` m/s)
   // that has just gone under. Water falls into the hollow from all round in about the time a body falls its radius,
   // so a thick arm's base closes slowly and heavily and its tip with a plop. The local layer makes the hollow, the
@@ -370,28 +386,42 @@ export async function makeOcean(world, options = {}) {
     for (let i = closings.length - 1; i >= 0; i--) if (closings[i].age > 1.25 * closings[i].seconds) closings.splice(i, 1);
   };
   const armsOf = (kraken) => {
-    const arms = kraken.arms ?? [], scale = kraken.scale ?? 1, last = arms.map(() => null), fed = [];
+    const arms = kraken.arms ?? [], scale = kraken.scale ?? 1, last = arms.map(() => null), fed = [], stretches = [];
     // per joint: seconds under the sea, seconds since it came out, how long it had been under when it did
-    // and where and when it last went under (for the sea closing over an arm that lies down along its length)
-    const state = arms.map((arm) => ({
-      under: new Float32Array(arm.bones.length).fill(30), out: new Float32Array(arm.bones.length), soaked: new Float32Array(arm.bones.length).fill(30),
-      up: new Uint8Array(arm.bones.length), went: new Uint8Array(arm.bones.length),
-      at: new Float32Array(arm.bones.length * 2), when: new Float32Array(arm.bones.length).fill(-1e9), clock: 0,
-    }));
+    // and where and when it last went under (for the sea closing over an arm that lies down along its length); its
+    // radius, velocity and wetness now; the share of its flesh that was under when its underside last lay in the sea
+    // and the seconds since. Per arm: whether its end is on the water, and when it last came down on it.
+    const state = arms.map((arm) => {
+      const n = arm.bones.length;
+      return {
+        under: new Float32Array(n).fill(30), out: new Float32Array(n), soaked: new Float32Array(n).fill(30),
+        up: new Uint8Array(n), went: new Uint8Array(n),
+        at: new Float32Array(n * 2), when: new Float32Array(n).fill(-1e9), clock: 0,
+        radius: new Float32Array(n), vel: new Float32Array(n * 3), wet: new Float32Array(n), drip: new Float32Array(n),
+        low: new Float32Array(n).fill(1), lowOut: new Float32Array(n), endDown: true, endAt: -1e9,
+      };
+    });
+    const drained = (seconds) => Math.max(0, Math.exp(-seconds / WET.drain) - WET.dry) / (1 - WET.dry);
+    // (flesh that has been in the sea goes on dripping long after its pour has run out: what the sea's drip rings take,
+    // a third of the first rush after five seconds, a twentieth after fifteen)
+    const dripping = (seconds) => Math.exp(-seconds / WET.drips);
     // (the flesh radius at a joint as modelled, times the joint's size now: an arm's end may be drawn in fine)
     const radiusAt = (arm, k, u = 0) => { const s0 = arm.size?.[k] ?? 1, s1 = arm.size?.[k + 1] ?? s0, r0 = arm.radius?.[k], r1 = arm.radius?.[k + 1] ?? r0; return (r0 !== undefined ? r0 * s0 + (r1 * s1 - r0 * s0) * u : 0.018) * scale; };
-    return (list, dt, emit) => arms.forEach((arm, j) => {
+    const one = (list, dt, emit, arm, j) => {
       const n = arm.bones.length, pts = new Float32Array(n * 3);
       arm.bones.forEach((b, k) => { const e = b.matrixWorld.elements; pts[k * 3] = e[12]; pts[k * 3 + 1] = e[13]; pts[k * 3 + 2] = e[14]; });
       const prev = last[j];
       last[j] = pts;
       const S = state[j];
       const vel = (k) => (prev && dt > 0 ? [(pts[k * 3] - prev[k * 3]) / dt, (pts[k * 3 + 1] - prev[k * 3 + 1]) / dt, (pts[k * 3 + 2] - prev[k * 3 + 2]) / dt] : [0, 0, 0]);
+      // the share of a joint's flesh (by its height) that is under the sea's rest level
+      const dipped = (k) => Math.max(0, Math.min(1, (S.radius[k] - pts[k * 3 + 1]) / (2 * S.radius[k])));
       // the joints' wetness, and which of them went under this step (after being out a while)
       let went = 0;
       S.clock += dt;
       for (let k = 0; k < n; k++) {
         const y = pts[k * 3 + 1];
+        S.radius[k] = radiusAt(arm, k);
         S.went[k] = 0;
         if (y > WET.out && !S.up[k]) { S.up[k] = 1; S.soaked[k] = S.under[k]; S.out[k] = 0; }
         else if (y < WET.under && S.up[k]) {
@@ -400,7 +430,25 @@ export async function makeOcean(world, options = {}) {
           if (S.out[k] > 0.4) { S.went[k] = 1; went++; }
         }
         if (S.up[k]) S.out[k] += dt; else S.under[k] = Math.min(30, S.under[k] + dt);
+        // (flesh lying in the sea is wet as far up as the water stands on it, and stays so for a while after)
+        const dip = dipped(k);
+        if (dip > 0.03) { S.low[k] = Math.max(S.low[k] * Math.exp(-dt / 2.5), Math.min(1, dip * 2.4)); S.lowOut[k] = 0; }
+        else S.lowOut[k] = Math.min(30, S.lowOut[k] + dt);
+        // (a joint's speed for the water: a pose that jumps is not a motion)
+        const v = vel(k), speed = Math.hypot(...v), held = speed > 60 ? 0 : 1;
+        S.vel[k * 3] = v[0] * held; S.vel[k * 3 + 1] = v[1] * held; S.vel[k * 3 + 2] = v[2] * held;
       }
+      // an arm's end coming down on the water sends out a ring (not on rock, and not while it is deep already)
+      let foot = 1e9, end = n - 1;
+      for (let k = Math.max(0, n - 4); k < n; k++) { const f = pts[k * 3 + 1] - S.radius[k]; if (f < foot) { foot = f; end = k; } }
+      if (foot < 0.1 && !S.endDown) {
+        S.endDown = true;
+        const x = pts[end * 3], z = pts[end * 3 + 2];
+        if (S.clock - S.endAt > 0.4 && pts[end * 3 + 1] > -S.radius[end] && groundAt(x, z) < -0.6) {
+          ripples.touch(x, z, { radius: Math.min(5, Math.max(1.5, 2.2 * S.radius[end] + 1.2)), strength: 0.7 });
+          S.endAt = S.clock;
+        }
+      } else if (foot > 0.6) S.endDown = false;
       // the sea closes over a stretch whose last joint has just gone under: that joint and its neighbours that went
       // under in the last moments
       if (went && emit && dt > 0 && prev) for (let k = 0; k < n; k++) {
@@ -420,27 +468,49 @@ export async function makeOcean(world, options = {}) {
           ? [S.at[beside * 2], S.at[beside * 2 + 1]] : [pts[i * 3], pts[i * 3 + 2]]);
         if (fast < 60) closeOver(end(a, a - 1), end(b, b + 1), radius, down);
       }
-      const wet = (k) => (S.up[k] ? Math.min(1, S.soaked[k] / WET.soak) * Math.max(0, Math.exp(-S.out[k] / WET.drain) - WET.dry) / (1 - WET.dry) : 1);
+      const wet = (k) => (S.up[k] ? Math.max(Math.min(1, S.soaked[k] / WET.soak) * drained(S.out[k]), S.low[k] * drained(S.lowOut[k])) : 1);
+      for (let k = 0; k < n; k++) {
+        S.wet[k] = wet(k);
+        S.drip[k] = S.up[k] ? Math.max(Math.min(1, S.soaked[k] / WET.soak) * dripping(S.out[k]), S.low[k] * dripping(S.lowOut[k])) : 1;
+      }
+      // the flesh for the sea (flesh.js), once every arm is read; its wetness is the drips (the pours are the curtains')
+      stretches.push({ n, pts, radius: S.radius, vel: S.vel, wet: S.drip });
       // the curtains: every joint's place, thickness, motion and wetness (sheets.js draws the water that falls from
-      // the arm's flanks); and the arm's stretches out of the water, which shade what is in the air under them
+      // the arm's flanks)
       if (emit && j < SHEET_ARMS) {
         const joints = fed[j] ??= Array.from({ length: Math.min(n, SHEET_JOINTS) }, () => ({ x: 0, y: 0, z: 0, radius: 1, vx: 0, vy: 0, vz: 0, wet: 0 }));
+        // (a joint's speed is held to 40 m/s, not dropped: flesh faster than 30 m/s pours no curtain, and a joint whose
+        // speed read as nothing would pour a full one and leave its water standing in the air as the arm swept on)
         for (let k = 0; k < joints.length; k++) {
-          const q = joints[k], v = vel(k), fast = Math.hypot(...v) > 40;
-          q.x = pts[k * 3]; q.y = pts[k * 3 + 1]; q.z = pts[k * 3 + 2]; q.radius = radiusAt(arm, k);
-          q.vx = fast ? 0 : v[0]; q.vy = fast ? 0 : v[1]; q.vz = fast ? 0 : v[2]; q.wet = wet(k);
+          const q = joints[k], v = vel(k), keep = Math.min(1, 40 / Math.max(Math.hypot(...v), 1e-6));
+          q.x = pts[k * 3]; q.y = pts[k * 3 + 1]; q.z = pts[k * 3 + 2]; q.radius = S.radius[k];
+          q.vx = v[0] * keep; q.vy = v[1] * keep; q.vz = v[2] * keep; q.wet = S.wet[k];
         }
         sheets.feed(j, joints);
-        for (let k = 0; k < n - 1 && shades < MAX_SHADES; k += 4) {
-          const e = Math.min(n - 1, k + 4), r = radiusAt(arm, Math.min(n - 1, k + 2));
-          if (pts[k * 3 + 1] < -r && pts[e * 3 + 1] < -r) continue;
-          shadeData[shades * 2].set(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2], r);
-          shadeData[shades * 2 + 1].set(pts[e * 3], pts[e * 3 + 1], pts[e * 3 + 2], 0);
-          shades++;
-        }
       }
       for (let k = 0; k < n - 1; k++) {
         const y0 = pts[k * 3 + 1], y1 = pts[k * 3 + 4];
+        // flesh lying in the water (its underside under, its back out) throws water up off its waterline where it comes
+        // down on the sea and where it ploughs through it, most on the side it moves toward
+        const dip = 0.5 * (dipped(k) + dipped(k + 1));
+        if (emit && dip > 0.02 && dip < 0.85) {
+          const vx = 0.5 * (S.vel[k * 3] + S.vel[k * 3 + 3]), vy = 0.5 * (S.vel[k * 3 + 1] + S.vel[k * 3 + 4]), vz = 0.5 * (S.vel[k * 3 + 2] + S.vel[k * 3 + 5]);
+          // (only its motion ACROSS its own line ploughs the water: flesh drawn along its length slides through it)
+          const hx = pts[k * 3 + 3] - pts[k * 3], hz = pts[k * 3 + 5] - pts[k * 3 + 2], long = Math.hypot(hx, hz);
+          const cross = long > 1e-3 ? (vx * hz - vz * hx) / long : 0, sweep = long > 1e-3 ? Math.abs(cross) : Math.hypot(vx, vz), down = Math.max(0, -vy);
+          const go = Math.min(1, Math.max(0, (sweep - 3) / 12)) + Math.min(1, down / 8);
+          if (go > 0.05) {
+            // (how far either side of its middle line the water meets it: half the chord the sea's level cuts)
+            const r = 0.5 * (S.radius[k] + S.radius[k + 1]), y = 0.5 * (pts[k * 3 + 1] + pts[k * 3 + 4]);
+            const half = Math.sqrt(Math.max(r * r - y * y, 0.25 * r * r));
+            // (the side it moves toward: across its line, level; none when it only comes down)
+            const bow = sweep > 3 && long > 1e-3 ? [Math.sign(cross) * hz / long, -Math.sign(cross) * hx / long] : [0, 0];
+            emit.push({
+              kind: 'plough', a: [pts[k * 3], pts[k * 3 + 2]], b: [pts[k * 3 + 3], pts[k * 3 + 5]], half, bow,
+              up: Math.min(5, 1.2 + 0.12 * sweep + 0.3 * down), rate: WET.plough * (long / 7) * Math.min(1, dip * 4) * go,
+            });
+          }
+        }
         if (emit && (y0 > 0 || y1 > 0)) {
           // a stretch out of the water (clipped at the surface) pours off what it carries: beside its curtains, the
           // mist round them and the pieces its motion tears off; and where the curtains have had time to reach the
@@ -454,7 +524,12 @@ export async function makeOcean(world, options = {}) {
           const ra = radiusAt(arm, k, u0), rb = radiusAt(arm, k, u1), v0 = vel(k), v1 = vel(k + 1);
           const v = [0, 1, 2].map((c) => 0.5 * (v0[c] + v1[c])), amount = w * length * (ra + rb) / 14;
           if (Math.hypot(...v0) < 40) {
-            if (WET.pour * amount > 1) emit.push({ kind: 'pour', a, b, ra, rb, v, rate: WET.pour * amount });
+            // (flesh that lies in the water has no air under it for mist to hang in)
+            const clear = Math.min(1, Math.max(0, (0.5 * (a[1] + b[1]) - 0.5 * (ra + rb)) / 2 + 0.5));
+            // (the mist is the curtain's: flesh sweeping across the water faster than 5 to 11 m/s hangs no curtain
+            // (sheets.js), so it sheds no curtain's mist either; alone under the arm it read as a patch of fog)
+            const across = Math.hypot(v[0], v[2]), calm = 1 - Math.min(1, Math.max(0, (across - 5) / 6)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, (across - 5) / 6)));
+            if (WET.pour * amount * clear * calm > 1) emit.push({ kind: 'pour', a, b, ra, rb, v, rate: WET.pour * amount * clear * calm });
             // (flesh moving fast throws its water off: no curtain hangs from it)
             const thrown = WET.fling * amount * Math.min(1, Math.max(0, (Math.hypot(...v) - 12) / 12));
             if (thrown > 1) emit.push({ kind: 'fling', a, b, ra, rb, v, rate: thrown });
@@ -489,7 +564,71 @@ export async function makeOcean(world, options = {}) {
           emit.push({ kind: 'ring', x, z, radius: radius * Math.min(2, Math.sqrt(Math.min(3, 1 / Math.max(slope, 0.33)))), rise: Math.max(0, swell) + Math.max(0, v[1]) * 0.6, v: [v[0], v[2]], rate: WET.ring * (radius / 7) * (0.05 + Math.min(2.5, surge)) });
         }
       }
-    });
+    };
+    return (list, dt, emit) => {
+      stretches.length = 0;
+      arms.forEach((arm, j) => one(list, dt, emit, arm, j));
+      fleshArms.push(...stretches);
+    };
+  };
+  // The ground that stands out of the sea (the depth layer's sources: the island, the animal's head) as lumps for
+  // flesh.js, so the sea is shaded by it and mirrors it as it does the arms: each heightfield is cut into strips
+  // across its length, and each strip is one tapered capsule that fills it from the water to its ridge. Fitted in
+  // the source's own frame (again when its heights change) and carried into the world by its object each frame.
+  const lumpsOf = (s, of) => {
+    const WIDE = 14, own = [], out = [], v = new THREE.Vector3();
+    let fittedAt = null;
+    const fit = () => {
+      own.length = 0;
+      // (the animal's back lies under the island; only its head, in front of it, stands out of the sea by itself)
+      const from = s.headNow ? Math.max(s.z0, 4) : s.z0, j0 = Math.max(0, Math.round((from - s.z0) / s.cell));
+      const strips = Math.max(1, Math.round((s.nz - j0) * s.cell / WIDE)), per = (s.nz - j0) / strips, skip = Math.max(1, Math.round(1.5 / s.cell));
+      const top = new Float32Array(s.nx);
+      for (let q = 0; q < strips; q++) {
+        const a = j0 + Math.floor(q * per), b = Math.min(s.nz, j0 + Math.floor((q + 1) * per));
+        top.fill(-1e3);
+        for (let j = a; j < b; j += skip) for (let i = 0; i < s.nx; i += skip) { const h = s.heights[j * s.nx + i]; if (Number.isFinite(h) && h > top[i]) top[i] = h; }
+        let i0 = -1, i1 = -1;
+        for (let i = 0; i < s.nx; i += skip) if (top[i] > 0.8) { if (i0 < 0) i0 = i; i1 = i; }
+        if (i0 < 0) continue;
+        const third = Math.max(skip, Math.round((i1 - i0) / 3));
+        let ha = 0, hb = 0, hm = 0;
+        for (let i = i0; i <= i1; i += skip) { const h = top[i]; hm = Math.max(hm, h); if (i <= i0 + third) ha = Math.max(ha, h); if (i >= i1 - third) hb = Math.max(hb, h); }
+        // (an end stands no lower than half the strip's ridge; on rock, trees stand on the higher ground)
+        const grown = (h) => Math.max(h, 0.5 * hm) + (s.kind === 0 ? Math.min(7, Math.max(0, (h - 6) * 0.5)) : 0);
+        // (round ends that stay inside the ground's own ends; a strip narrower than it is high is one ball)
+        const wide = (i1 - i0 + 1) * s.cell;
+        let ra = (grown(ha) + 1) / 2, rb = (grown(hb) + 1) / 2;
+        if (ra + rb > wide) { ra = rb = Math.min(Math.max(ra, rb), 0.5 * wide + 1); }
+        let xa = s.x0 + (i0 + 0.5) * s.cell + 0.95 * ra, xb = s.x0 + (i1 + 0.5) * s.cell - 0.95 * rb;
+        if (xb < xa) xa = xb = 0.5 * (xa + xb);
+        const z = s.z0 + 0.5 * (a + b) * s.cell;
+        own.push({ a: [xa, grown(ha) - ra, z], ra, b: [xb, grown(hb) - rb, z], rb });
+      }
+      // (the first and last strips are drawn in along the length, so their roundness does not stand out past the ground's ends)
+      for (const [c, way] of [[own[0], 1], [own[own.length - 1], -1]]) {
+        if (!c || own.length < 2) continue;
+        const inward = way * Math.max(0, 0.8 * (Math.max(c.ra, c.rb) - WIDE / 2));
+        c.a[2] += inward; c.b[2] += inward;
+      }
+    };
+    return (list) => {
+      const now = s.headNow ? s.headNow() : 0;
+      if (fittedAt === null || Math.abs(now - fittedAt) > 0.05) { fit(); fittedAt = now; }
+      const obj = s.object;
+      obj?.updateWorldMatrix(true, false);
+      own.forEach((c, i) => {
+        const o = out[i] ??= { a: [0, 0, 0], ra: 0, b: [0, 0, 0], rb: 0, skin: s.kind === 1, of };
+        for (const [local, world] of [[c.a, o.a], [c.b, o.b]]) {
+          v.set(local[0], local[1], local[2]);
+          if (obj) v.applyMatrix4(obj.matrixWorld);
+          world[0] = v.x; world[1] = v.y; world[2] = v.z;
+        }
+        o.ra = c.ra; o.rb = c.rb;
+        // (what has not come out of the sea is left out)
+        if (Math.max(o.a[1] + o.ra, o.b[1] + o.rb) > 0.8) list.push(o);
+      });
+    };
   };
   // water pouring off ground the depth layer carries that has just risen out of the sea: each source's rectangle in
   // the world, while it (or, for the animal's back, its head on its own joints) rises and for a few seconds after
@@ -558,6 +697,9 @@ export async function makeOcean(world, options = {}) {
   const bodySources = [];
   const bodyList = [];
   const emitters = [];
+  // what flesh.js is handed each frame: the arms' joints (armsOf) and the ground's lumps (lumpsOf)
+  const fleshArms = [], fleshLumps = [];
+  let groundLumps = [];
   let shedSources = null, glowSource = null;
   let layersLive = false, lastT = null;
   // the depth layer's ground at a world point, on the processor (metres up; -100 where there is none): a touch that
@@ -600,9 +742,11 @@ export async function makeOcean(world, options = {}) {
     if (layersLive) {
       bodyList.length = 0;
       emitters.length = 0;
-      shades = 0;
+      fleshArms.length = 0;
+      fleshLumps.length = 0;
       for (const collect of bodySources) collect(bodyList, tick, emitters);
-      U.shadeCount.value = shades;
+      for (const lumps of groundLumps) lumps(fleshLumps);
+      flesh.set(fleshArms, fleshLumps);
       if (bodyList.length > MAX_BODIES) bodyList.sort((a, b) => b.radius - a.radius);
       local.setBodies(bodyList);
       local.update(renderer, tick);
@@ -710,14 +854,15 @@ export async function makeOcean(world, options = {}) {
     group: surface.group, update, heightAt, check, describe, debug,
     uniforms: U, tiers: TIERS, tier: tierName, bands, state,
     triangles: surface.triangles,
-    layers: { bed, local, veil, spray, sheets, ripples },
+    layers: { bed, local, veil, spray, sheets, ripples, flesh },
     setDepth(spec) {
-      if (!spec) { bed.set(null); shedSources = null; grounds = []; return api; }
+      if (!spec) { bed.set(null); shedSources = null; grounds = []; groundLumps = []; return api; }
       const beds = [...(spec.beds ?? [])];
       if (spec.island) beds.push(islandBed(spec.island));
       if (spec.kraken?.measures?.back) beds.push(backBed(spec.kraken));
       bed.set(beds);
       grounds = beds.slice(0, 2);
+      groundLumps = grounds.map((b, i) => lumpsOf(b, i));
       local.forgetBed();
       shedSources = shedOf(beds.slice(0, 2));
       layersLive = true;

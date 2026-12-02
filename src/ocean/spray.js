@@ -25,6 +25,11 @@
 //       the sea closing over a stretch a..b that has gone under: water thrown low from a front `at` metres from the
 //       stretch (either side of a long one, all round a short one) and carried in at `inward` m/s; with `at` 0 it
 //       boils up over the stretch itself, within `spread` metres of it
+//   { kind: 'plough', a: [x, z], b: [x, z], half, up, bow: [x, z], rate }
+//       flesh lying along the water from a to b and moving through it: water thrown up (at up to `up` m/s) and
+//       outward off its waterline, `half` metres either side of the line, three times in four on the side `bow` (a
+//       level unit vector across the line; [0, 0]: either side alike). Drops and mist only: it is seen against the
+//       flesh it leaves
 // `rate` is particles a second asked of it; `yield` (1 when absent) the share of them that is born (a shed's polled
 // points that are not shedding make nothing); `foam` (a whole number, 1 when absent) how many times the usual foam
 // its particles give the water they land in; `life` (1 when absent) scales how long they last. A dead particle is
@@ -45,14 +50,16 @@
 // is a haze, not sparks.
 import { THREE } from '../world.js';
 import { passMark } from './surface.js';
-import { shadeAt } from './sheets.js';
+import { shadeAt, fleshNear } from './flesh.js';
 
 export const MAX_EMITTERS = 96;
-const KINDS = { pour: 0, ring: 1, foot: 2, shed: 3, boil: 4, fling: 5 };
+const KINDS = { pour: 0, ring: 1, foot: 2, shed: 3, boil: 4, fling: 5, plough: 6 };
 // the share of each kind's particles that is mist, strands and drops (the rest are masses), by KINDS' numbers
 // (a pour's water is its curtains: beside them it gives only mist; what leaves flesh, shed or thrown off, is seen
 // against the flesh itself, where a mass or a strand would lie on the skin like a patch: it is drops and mist)
-const MIST = [1, 0.14, 0.42, 0.3, 0.14, 0.35], STRANDS = [0, 0.16, 0.12, 0.08, 0.16, 0], DROPS = [0, 0.32, 0.22, 0.5, 0.32, 0.65];
+// (where a curtain lands the water is beaten white on the sea itself, the local layer's foam: what is thrown up there is
+// mostly drops and a low mist; a mass thrown up out of it read as a ball of cotton held over the water)
+const MIST = [1, 0.14, 0.46, 0.3, 0.14, 0.35, 0.45], STRANDS = [0, 0.16, 0.12, 0.08, 0.16, 0, 0], DROPS = [0, 0.32, 0.32, 0.5, 0.32, 0.65, 0.55];
 const G = 9.81;
 
 const WGSL_RAND = /* wgsl */`
@@ -208,6 +215,22 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
             cls.assign(select(cls.lessThan(0.5), float(3), cls));
             made.assign(1);
           });
+        }).ElseIf(kind.greaterThan(5.5), () => {
+          // PLOUGH: off the waterline of flesh lying along the sea and moving through it, up and away from the flesh,
+          // mostly on the side it is moving toward
+          const a = vec2(E0.x, E0.z), b = vec2(E1.x, E1.z);
+          const ab = b.sub(a).toVar();
+          const axis = ab.div(max(length(ab), 1e-3)).toVar();
+          const across = vec2(axis.y.negate(), axis.x).toVar();
+          const bow = vec2(E2.x, E2.z);
+          const ahead = select(dot(across, bow).lessThan(0), float(-1), float(1));
+          const side = select(length(bow).lessThan(0.5), select(r2.z.lessThan(0.5), float(1), float(-1)), select(r2.z.lessThan(0.75), ahead, ahead.negate())).toVar();
+          const out = across.mul(side).toVar();
+          const at = mix(a, b, r2.x).add(out.mul(E0.w.add(0.3).add(r2.y.mul(0.9)))).toVar();
+          P.xyz.assign(vec3(at.x, seaAt(at).add(0.2), at.y));
+          const up = E1.w.mul(r2.w.mul(0.7).add(0.3));
+          V.xyz.assign(vec3(out.x.mul(up).mul(r1.w.mul(0.5).add(0.45)), up, out.y.mul(up).mul(r1.w.mul(0.5).add(0.45))));
+          made.assign(1);
         }).ElseIf(kind.greaterThan(4.5), () => {
           // FLING: off flesh that moves fast: from anywhere round the stretch a..b, with most of its motion and a
           // little outward, so a whipping arm trails an arc of thrown water
@@ -292,7 +315,7 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
   material.rotationNode = turn;
   // per card: how much key light gets past the arms, the animal's lights at night, how high each corner stands over
   // the sea, and which way the light lies across the card
-  const vShade = varying(shadeAt(U, pR.xyz));
+  const vShade = varying(shadeAt(U.flesh, pR.xyz, U.lightDir));
   const vGlow = varying(Fn(() => {
     const sum = float(0).toVar();
     Loop({ start: int(0), end: U.glowCount, type: 'int', condition: '<' }, ({ i }) => {
@@ -305,6 +328,16 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
   })());
   const corner = uv().sub(0.5);
   const lift = corner.x.mul(wide).mul(sin(turn)).add(corner.y.mul(tall).mul(cos(turn))).mul(cameraViewMatrix[1][1]);
+  // where this corner of the card stands (sized and turned in the view's plane about its middle, as it is drawn) and how
+  // far that is from the animal's arms: a card thins out over the three metres before it meets flesh (between its
+  // corners, across it) instead of being cut off by the skin; and water just thrown off flesh is a film and a sheet,
+  // clear against the skin, until it has flown far enough to break into white (seen white on the skin, it read as
+  // patches of snow)
+  const cx = corner.x.mul(wide), cy = corner.y.mul(tall);
+  const flat = vec2(cx.mul(cos(turn)).sub(cy.mul(sin(turn))), cx.mul(sin(turn)).add(cy.mul(cos(turn))));
+  const right = vec3(cameraViewMatrix[0][0], cameraViewMatrix[1][0], cameraViewMatrix[2][0]);
+  const upward = vec3(cameraViewMatrix[0][1], cameraViewMatrix[1][1], cameraViewMatrix[2][1]);
+  const vFlesh = varying(fleshNear(U.flesh, pR.xyz.add(right.mul(flat.x)).add(upward.mul(flat.y)), { arms: true }));
   const vAbove = varying(pR.y.add(lift).sub(seaAt(pR.xz)));
   const lightView = cameraViewMatrix.mul(vec4(U.lightDir, 0)).xy;
   const vToLight = varying(vec2(lightView.x.mul(cos(turn)).add(lightView.y.mul(sin(turn))), lightView.y.mul(cos(turn)).sub(lightView.x.mul(sin(turn)))));
@@ -341,7 +374,7 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
     const comesIn = smoothstep(0, 0.12, vSince);
     const body = select(isMist, soft.mul(other.mul(1.6).add(0.2)).mul(K.mist).mul(vAge.oneMinus()).mul(smoothstep(0, 0.8, vSince)),
       cut.mul(0.82).mul(comesIn));
-    const alpha = body.mul(smoothstep(-0.4, 1.1, vAbove)).mul(vNear.oneMinus()).div(grow.mul(grow)).toVar();
+    const alpha = body.mul(smoothstep(-0.4, 1.1, vAbove)).mul(vNear.oneMinus()).mul(smoothstep(0.3, 3, vFlesh)).div(grow.mul(grow)).toVar();
     // lit as the sea's white water is
     const toEye = normalize(cameraPosition.sub(pR.xyz));
     const L = U.lightDir;
@@ -388,6 +421,8 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
           data[i].set(e.a[0], 0, e.a[1], e.width ?? 1); data[i + 1].set(e.b[0], 0, e.b[1], e.up ?? 3); data[i + 2].set(0, 0, 0, 2);
         } else if (k === 3) {
           data[i].set(e.x0, 0, e.z0, 0); data[i + 1].set(e.x1, 0, e.z1, 0); data[i + 2].set(0, e.rise ?? 0, 0, 3);
+        } else if (k === 6) {
+          data[i].set(e.a[0], 0, e.a[1], e.half ?? 1); data[i + 1].set(e.b[0], 0, e.b[1], e.up ?? 3); data[i + 2].set(e.bow?.[0] ?? 0, 0, e.bow?.[1] ?? 0, 6);
         } else {
           data[i].set(e.a[0], 0, e.a[1], e.at ?? 0); data[i + 1].set(e.b[0], 0, e.b[1], e.spread ?? 0); data[i + 2].set(e.inward ?? 0, e.up ?? 3, 0, 4);
         }

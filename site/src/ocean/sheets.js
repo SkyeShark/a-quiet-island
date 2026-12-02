@@ -14,7 +14,10 @@
 // fall with a share of the speed the flesh gave it. The points let go at one moment are a row; successive rows,
 // joined, are the curtain: where the arm has moved since, the curtain trails behind it, and when it stops pouring
 // the last of the water falls away from it. Where the flesh threw neighbouring points metres apart the water is
-// torn and nothing is drawn; flesh that moves fast lets go of no curtain (it throws spray: spray.js, `fling`).
+// torn and nothing is drawn; flesh that moves fast lets go of no curtain (it throws spray: spray.js, `fling`), nor
+// does flesh sweeping across the water; and a curtain is drawn only where its rows hang clear of one another, its
+// rows and streams cross, and its streams fall steeply: elsewhere its water is drops, not a sheet. Near the animal's
+// arms it thins out instead of being cut off by the skin.
 // What the curtain looks like is cut from two photographs of real water (assets/ocean/falls.webp): a 60 m
 // waterfall's streaks and a bursting wave's clumps and drops. The streaks, read long along the fall and carried
 // by the water (a place in them stays with the water that left the flesh then), are the ROPES a curtain gathers
@@ -26,34 +29,12 @@
 // (the local layer's deposit).
 import { THREE } from '../world.js';
 import { passMark } from './surface.js';
+import { shadeAt, fleshNear } from './flesh.js';
 
 export const SHEET_ARMS = 8, SHEET_JOINTS = 48;
-export const MAX_SHADES = 48;       // stretches of flesh that shade the water in the air (index.js lists them)
 const G = 9.81;
 const SECONDS = 3.0;                // how long a row lasts (water falls 40 m in it)
 const CARRY = 12;                   // metres of picture a second of pouring lays down (its nominal speed)
-
-// How much of the key light reaches a point past the stretches of flesh listed in U.shadeSegments (a, radius), (b, 0):
-// 0 in the full shade of one, 1 clear of them all. TSL, any stage.
-export function shadeAt(U, p) {
-  const { Fn, Loop, float, int, dot, max, min, length, clamp, smoothstep } = THREE;
-  return Fn(() => {
-    const lit = float(1).toVar();
-    const L = U.lightDir;
-    Loop({ start: int(0), end: U.shadeCount, type: 'int', condition: '<' }, ({ i }) => {
-      const A = U.shadeSegments.element(i.mul(2)), B = U.shadeSegments.element(i.mul(2).add(1));
-      // the nearest approach of the ray from p toward the light to the stretch a..b
-      const u = B.xyz.sub(A.xyz).toVar(), w = p.sub(A.xyz).toVar();
-      const uu = max(dot(u, u), 1e-6), ul = dot(u, L), wu = dot(w, u), wl = dot(w, L);
-      const den = max(uu.sub(ul.mul(ul)), 1e-6);
-      const s = clamp(wu.sub(wl.mul(ul)).div(den), 0, 1).toVar();
-      const t = max(s.mul(ul).sub(wl), 0);                       // along the ray (never behind the point)
-      const gap = length(w.add(L.mul(t)).sub(u.mul(s)));
-      lit.assign(min(lit, smoothstep(A.w.mul(0.75), A.w.mul(1.35), gap)));
-    });
-    return lit;
-  })();
-}
 
 export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, falls }) {
   const {
@@ -123,8 +104,12 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     // from flesh that is moving fast (a coil whipping out throws its water off as spray: no curtain can hang from it)
     const above = lip.y.sub(seaAt(lip.xz));
     const moving = length(mix(B1.xyz, B2.xyz, f));
+    // (water carried sideways by flesh sweeping across the sea leaves it as a nearly level sheet that tears into spray
+    // at once: seen from above it was a stack of thin white lines. A curtain hangs only from flesh moving across the
+    // water slower than 5 to 11 m/s; rising or sinking does not count)
+    const sweeping = length(mix(B1.xz, B2.xz, f));
     const amount = wet.mul(smoothstep(0.12, 0.5, level)).mul(smoothstep(0.5, 2.5, above)).mul(smoothstep(0.1, 1.0, radius))
-      .mul(smoothstep(14, 30, moving).oneMinus()).mul(select(n.greaterThan(1.5), float(1), float(0))).toVar();
+      .mul(smoothstep(14, 30, moving).oneMinus()).mul(smoothstep(5, 11, sweeping).oneMinus()).mul(select(n.greaterThan(1.5), float(1), float(0))).toVar();
     // it leaves with a share of the flesh's motion, a little outward, already falling, and never quite evenly: the
     // curtain is thrown into slow folds along the arm (the unevenness wanders along it and in time)
     const fold = sin(c.mul(0.61).add(clock.mul(1.9)).add(float(arm).mul(2.4))).add(sin(c.mul(0.23).sub(clock.mul(1.1)).add(float(arm)))).mul(0.5);
@@ -194,16 +179,50 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   const vAmount = varying(pR.w);
   const vSpeed = varying(length(vR.xyz));
   const vAbove = varying(pR.y.sub(seaAt(pR.xz)));
-  const vShade = varying(shadeAt(U, pR.xyz));
+  const vShade = varying(shadeAt(U.flesh, pR.xyz, U.lightDir));
   const vWorld = varying(pR.xyz);
   // how far the key light comes from along the arm's side of the curtain (toward the next station: 1, from it: -1)
   const step = select(station.greaterThan(columns - 1.5), float(-1), float(1));
   const toNext = P.element(slot.add(int(step))).xyz.sub(pR.xyz).mul(step);
   const vLightAlong = varying(dot(U.lightDir, toNext.div(max(length(toNext), 1e-3))));
   // A curtain is a surface only while its points keep together: where the flesh threw the next row metres away (it
-  // turned over, or whipped round), or the next station's water has gone its own way, the water there is torn apart.
+  // turned over, or whipped round), or the next station's water has gone its own way (more than two to four times
+  // the stations' own spacing along the arm, which is twice as wide on the light tier), the water there is torn apart.
   const older = head.sub(min(rankOf.add(int(1)), int(rows - 1))).add(int(rows)).mod(int(rows)).mul(int(COLS)).add(colOf);
-  const vHeld = varying(smoothstep(3, 7, length(P.element(older).xyz.sub(pR.xyz))).oneMinus().mul(smoothstep(9, 16, length(toNext)).oneMinus()));
+  const spacing = max(armOf.x.sub(1), 0).mul(armOf.y).div(columns - 1);
+  const toOlder = P.element(older).xyz.sub(pR.xyz).toVar();
+  // ... and a curtain is a surface only while its rows and its streams cross: where the flesh slides along its own
+  // length, the water each station lets go of trails along the arm, along the row it hangs from, and the rows lie on
+  // one another in a flat band (drawn as one surface they were long white lines along the arm, stepped down at their
+  // ends). There the water is separate drops falling from a line that moves, not a sheet: nothing is drawn. (Where
+  // the streams run down, as beside flesh that stands nearly upright, the band hangs the way the water falls and is
+  // drawn.)
+  const crossing = length(cross(toNext, toOlder)).div(max(length(toNext).mul(length(toOlder)), 1e-4));
+  const streamsDown = smoothstep(0.75, 0.92, abs(toOlder.y).div(max(length(toOlder), 1e-4)));
+  // ... and while one row hangs clear of the next: where the flesh comes down about as fast as its water falls, the
+  // rows it lets go of lie on one another, and the picture laid along the fall (CARRY metres of it a second) would be
+  // squeezed into the few centimetres between them: drawn, it was stacked white lines. The water there falls with
+  // the flesh and is no sheet yet: nothing is drawn until the rows stand a fifth to two fifths of the picture's own
+  // step apart.
+  const pictureStep = CARRY * EVERY;
+  // ... and while its streams fall: the picture's ropes are laid along the streams, and where flesh moving across
+  // the water leaves its water trailing nearly level behind it, they were long level white lines fanning from under
+  // the flesh, bent down at their ends. That water is a spray of separate drops until it has fallen a while: the
+  // curtain is drawn where its streams run down more steeply than about half (27-44 degrees and more).
+  const falling = smoothstep(0.45, 0.7, toOlder.y.negate().div(max(length(toOlder), 1e-4)));
+  const vHeld = varying(smoothstep(3, 7, length(toOlder)).oneMinus()
+    .mul(smoothstep(max(spacing.mul(2), 9), max(spacing.mul(3.6), 16), length(toNext)).oneMinus())
+    .mul(max(smoothstep(0.25, 0.55, crossing), streamsDown))
+    .mul(smoothstep(pictureStep * 0.2, pictureStep * 0.4, length(toOlder)))
+    .mul(falling));
+  // Water drawn along the arm by flesh that slides along its own length leaves it as a sheet stretched along the arm,
+  // which tears into strings of drops at once instead of hanging in ropes (how fast the water runs level along the
+  // arm: 0 under 2.5 m/s, 1 over 7; its fall does not count)
+  const vSlide = varying(smoothstep(2.5, 7, abs(dot(vec3(vR.x, 0, vR.z), toNext.div(max(length(toNext), 1e-3))))));
+  // how far the water is from the animal's arms (metres, at each point, between them across the curtain): where a
+  // curtain meets flesh (its own arm where it leaves it, or another it falls past) it thins out over the last half
+  // metre and more instead of being cut off by the skin
+  const vFlesh = varying(fleshNear(U.flesh, pR.xyz, { arms: true }));
   // the animal's lights at night (the sea's list of lit stretches)
   const vGlow = varying(Fn(() => {
     const sum = float(0).toVar();
@@ -249,7 +268,8 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     // How much of the curtain's width the water still covers: nearly all of it while it pours hard, then only its
     // ropes, fewer and thinner as it runs out. (`over`: the level the two-width field passes over a share q of its
     // area: the sum of two even fields weighted 0.62 and 0.38.)
-    const share = sat(pow(left, 0.7).mul(1.15)).toVar();
+    // (water torn along the arm keeps less of its width)
+    const share = sat(pow(left, 0.7).mul(1.15)).mul(vSlide.mul(-0.45).add(1)).toVar();
     const q = share.oneMinus();
     const over = select(q.lessThan(0.306), sqrt(q.mul(0.4712)), select(q.lessThan(0.694), q.mul(0.62).add(0.19), float(1).sub(sqrt(q.oneMinus().mul(0.4712))))).toVar();
     // (a rope's edge is ragged along the burst's own clumps)
@@ -258,7 +278,7 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     const rope = smoothstep(over.sub(0.035), over.add(0.045), level).mul(smoothstep(0.05, 0.22, share)).toVar();
     // Inside a rope: the burst's own gaps while the water is thick; as it thins and falls a rope breaks up, until it
     // is a string of the burst's drops. Beside a rope: the drops and strands torn off it.
-    const broken = smoothstep(0.35, 1.1, age.mul(0.45).add(share.oneMinus())).toVar();
+    const broken = max(smoothstep(0.35, 1.1, age.mul(0.45).add(share.oneMinus())), vSlide).toVar();
     const whole = smoothstep(0.2, 0.5, fine.g.mul(0.85).add(0.22).add(left.mul(0.6)));
     const beads = smoothstep(0.22, 0.5, fine.b.mul(1.5).add(fine.g.mul(0.25)));
     const body = rope.mul(mix(whole, beads, broken));
@@ -267,9 +287,11 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     // It leaves the flesh as clear water and goes white as it breaks, within the first metres. Clear water is seen by
     // the sky it mirrors and the green of the light it passes.
     const white = smoothstep(0.02, 0.25, age.add(fine.g.mul(0.1))).toVar();
-    const lasts = smoothstep(SECONDS * 0.82, SECONDS * 0.98, age).oneMinus().mul(smoothstep(-0.3, 1.2, vAbove)).mul(smoothstep(0.35, 0.9, vHeld));
+    const lasts = smoothstep(SECONDS * 0.82, SECONDS * 0.98, age).oneMinus().mul(smoothstep(-0.3, 1.2, vAbove)).mul(smoothstep(0.35, 0.9, vHeld))
+      .mul(smoothstep(-0.2, 0.7, vFlesh));
     // and round the ropes the fine spray they shed: a veil with no edge, thicker where the wide ropes are
-    const veil = smoothstep(over.sub(0.55), over.add(0.1), wide).mul(sat(share.mul(5))).mul(smoothstep(0.1, 0.7, age)).mul(K.veil);
+    const veil = smoothstep(over.sub(0.55), over.add(0.1), wide).mul(sat(share.mul(5))).mul(smoothstep(0.1, 0.7, age)).mul(K.veil)
+      .mul(vSlide.mul(-0.6).add(1));
     const cover = max(max(body, torn.mul(0.9)), veil);
     const alpha = mix(rope.mul(0.5), cover, white).mul(lasts).mul(K.opacity).toVar();
     // Lit as the sea's white water is, but upright: a curtain takes the key light slantwise (a third of it, more or

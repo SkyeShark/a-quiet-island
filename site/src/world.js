@@ -35,6 +35,14 @@ export async function bootWorld({ canvas, params = new URLSearchParams(location.
   // ?tone=agx renders through AgX (the creature creator's look-dev curve) instead of ACES, for comparing
   renderer.toneMapping = params.get('tone') === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
+  // The exposure follows the light, as a camera's would: under a high sun the picture takes in less. It is keyed to
+  // the sun's strength (the sky sets it by the sun's height): 1 up to a low sun's, then falling with the square root
+  // of the strength above that, to about 0.78 at noon, where the terrain tool's own render of this island (the same
+  // camera, hour and sun) is that much darker than the page was without it. ?exposure=<number> holds it instead.
+  const EXPOSE_FROM = 2.0;
+  const exposeAsked = params.get('exposure');
+  const held = exposeAsked !== null && exposeAsked !== '' && isFinite(+exposeAsked) ? +exposeAsked : null;
+  const expose = (s) => held ?? (s > EXPOSE_FROM ? Math.sqrt(EXPOSE_FROM / s) : 1);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(num('fov', 42), 1, 0.5, 60000);
@@ -89,6 +97,7 @@ export async function bootWorld({ canvas, params = new URLSearchParams(location.
     renderer._nodes?.nodeFrame?.update?.();
     for (const fn of work) await fn(dt, world.t);
     sky.update(world.t);
+    renderer.toneMappingExposure = expose(sun.intensity);
     // the engine's own passes are asynchronous; the draw waits its turn behind them. world.draw replaces the plain
     // draw when a finishing chain is in use (src/post.js).
     await (world.draw ? world.draw() : renderer.renderAsync(scene, camera));

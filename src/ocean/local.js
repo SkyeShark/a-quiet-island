@@ -50,17 +50,18 @@
 //   - near the window's rim the waves are absorbed, so nothing wraps round.
 import { THREE } from '../world.js';
 import { butterflies } from './cascades.js';
+import { SUCKERS } from './flesh.js';
 
 export const MAX_BODIES = 16;
 export const MAX_STIRS = 20;        // (an arm lying down is closed over stretch after stretch: a dozen and more at once)
 const G = 9.81;
 const FXP = 1e5;                  // the deposit's fixed point: foam cover per unit
 
-export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed }) {
+export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed, flesh = null }) {
   const {
     Fn, wgslFn, workgroupArray, workgroupBarrier, workgroupId, invocationLocalIndex, instancedArray, textureStore, texture,
     uniform, uniformArray, Loop, If, float, int, uint, uvec2, vec2, vec3, vec4, sqrt, exp, max, min, abs, cos, sin, dot,
-    length, normalize, smoothstep, clamp, select, atan, instanceIndex, storage, atomicAdd,
+    length, normalize, smoothstep, clamp, select, atan, mix, instanceIndex, storage, atomicAdd,
   } = THREE;
   const LOG = Math.log2(N), HALF = N / 2, span = N * cell;
   if (!Number.isInteger(LOG) || N < 16 || N > 512) throw new Error(`ocean: local window size ${N} is not a power of two between 16 and 512`);
@@ -94,6 +95,7 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
     crestSharp: uniform(0.02 * 1.5 / cell), crestRange: uniform(0.06 * 1.5 / cell),
     crestTrail: uniform(0.15),    // the foam a white crest leaves behind it (cover per second)
     rim: uniform(2.6),            // metres: the width of the zone round a body where it acts on the water
+    keel: uniform(1.2),           // metres: how deep flesh lying in the sea presses the water down under it, at most
     foamLife: uniform(5.0),       // seconds for foam to fall to 1 / e
     shoreAbsorb: uniform(2.5),    // per second, over bed at the surface
     // per second on the longest waves, growing with the fourth power of the wave number: the shortest waves the
@@ -199,21 +201,79 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed 
       // inside the body there is no free surface
       keep.mulAssign(outside);
       // the collar: water piled against the rim, and foam that trails off downwind and swells as the water rises
-      // against the body (both drawn straight into the result)
+      // against the body (both drawn straight into the result). A collar is as large as its body: a column many
+      // metres thick wears the full one; the thin end of an arm slipping through the surface wears a little foam
+      // within a couple of its own radii. (`size`: 1 from a radius of 6 m up.)
+      const size = sat(A.z.div(6)).toVar();
       const hug = exp(max(d, 0).div(w.mul(0.7)).negate()).mul(outside);
-      collarH.addAssign(C.z.mul(hug));
-      const lee = dot(rel.div(max(length(rel), 1e-3)), U.windAlong);
+      collarH.addAssign(C.z.mul(size).mul(hug));
+      const far = max(length(rel), 1e-3).toVar();
+      const lee = dot(rel.div(far), U.windAlong);
       // ragged: the collar's reach wanders round the body and with time (no angle at the body's very middle)
       const ang = atan(q.y, select(abs(q.x).add(abs(q.y)).lessThan(1e-5), float(1), q.x));
       const ragged = sin(ang.mul(3).add(float(i).mul(1.7)).add(clock.mul(0.23))).mul(0.35)
         .add(sin(ang.mul(7).sub(clock.mul(0.41)).add(float(i).mul(4.1))).mul(0.25)).add(1);
-      const reach = w.mul(3.4).mul(lee.mul(0.7).add(1)).mul(ragged);
-      const fall = exp(max(d, 0).div(reach).negate());
-      collarF.addAssign(C.w.mul(fall.mul(fall).mul(0.6).add(fall.mul(0.4))).mul(sat(C.y.mul(2).add(1))).mul(outside));
+      const reach = min(w.mul(3.4), A.z.mul(1.2).add(0.6)).mul(lee.mul(0.7).add(1)).mul(ragged).toVar();
+      // (how far from the outline, in metres of water: the outline is worked out in a coordinate drawn in along a
+      // leaning body's heading, where a metre counts for less)
+      const gap = max(d, 0).mul(far.div(max(rr, 1e-3))).toVar();
+      // (the foam trails off and ends: nothing of it lies further out than about three reaches)
+      const fall = exp(gap.div(reach).negate()).mul(smoothstep(2, 3.2, gap.div(reach)).oneMinus());
+      collarF.addAssign(C.w.mul(size).mul(fall.mul(fall).mul(0.6).add(fall.mul(0.4))).mul(sat(C.y.mul(2).add(1))).mul(outside));
       // churn from moving through the water and through the surface
       const speed = length(vec2(B.z, B.w)).add(abs(C.x).mul(1.5));
       fo.addAssign(ring.mul(sat(speed.mul(0.35))).mul(dt).mul(1.6).mul(outside));
     });
+
+    // Flesh lying along the water (flesh.js: the animal's arms as capsules; flesh that stands through the surface is
+    // a body, above). Where it lies in the sea it presses the water down under it, deepest under its middle line and
+    // not at all at its waterline, as deep as it lies in and no deeper than `keel`: a dent that goes where the flesh
+    // goes. What the dent sends out as it travels (the wave ahead of it, the wake behind) and when the flesh lets it
+    // go (the sea closing where an arm has lifted off) are the layer's own waves. Along its waterline lies a line of
+    // foam that laps, churns up as the flesh moves through the water and is left behind when it goes.
+    if (flesh) {
+      const level = bed.level(p).toVar();                      // the swell's level here
+      Loop({ start: int(0), end: flesh.groups, type: 'int', condition: '<', name: 'g' }, ({ g }) => {
+        const GA = flesh.ga.element(g).toVar(), GB = flesh.gb.element(g).toVar();
+        const gu = GB.xz.sub(GA.xz).toVar(), gw = p.sub(GA.xz).toVar();
+        const gd = length(gw.sub(gu.mul(sat(dot(gw, gu).div(max(dot(gu, gu), 1e-4))))));
+        If(gd.lessThan(GA.w.add(5)).and(min(GA.y, GB.y).sub(GA.w).lessThan(3)), () => {
+          const code = int(GB.w).toVar(), first = code.div(int(8)).toVar(), end = first.add(code.sub(first.mul(int(8)))).toVar();
+          Loop({ start: first, end, type: 'int', condition: '<', name: 'c' }, ({ c }) => {
+            const A = flesh.a.element(c).toVar(), B = flesh.b.element(c).toVar(), X = flesh.x.element(c).toVar();
+            const u = B.xyz.sub(A.xyz).toVar();
+            const flat = length(u.xz).toVar();
+            const t = sat(dot(p.sub(A.xz), u.xz).div(max(flat.mul(flat), 1e-4))).toVar();
+            const mid = A.xyz.add(u.mul(t)).toVar(), r = mix(A.w, B.w, t).toVar();
+            const d = length(p.sub(mid.xz)).toVar();
+            // (flesh that lies more level than it stands, and no lump of ground, which the depth layer holds; its
+            // middle line's height over the swell here, moved down so that its lowest line is at the rims of the
+            // suckers under it, which meet the water first)
+            const lying = smoothstep(0.35, 0.7, flat.div(max(length(u), 1e-3))).mul(select(X.w.lessThan(-0.5), float(0), float(1))).toVar();
+            const axis = mid.y.sub(level).sub(r.mul(SUCKERS - 1).mul(lying)).toVar();
+            // half the width of the flesh where the water's level cuts it, and how deep its lowest line lies in
+            const half = sqrt(max(r.mul(r).sub(axis.mul(axis)), 0)).toVar();
+            const inWater = sat(r.sub(abs(axis)).div(0.5)).mul(lying).toVar();
+            const sunk = clamp(r.sub(axis), 0, K.keel);
+            const within = sat(float(1).sub(d.div(max(half, 0.1)).mul(d.div(max(half, 0.1)))));
+            const dent = sunk.mul(within).negate();
+            const press = inWater.mul(sat(eta.sub(dent).div(0.2))).mul(smoothstep(0, 0.15, within)).toVar();
+            eta.addAssign(dent.sub(eta).mul(press).mul(float(1).sub(exp(dt.negate().div(0.1)))));
+            phi.mulAssign(float(1).sub(press.mul(float(1).sub(exp(dt.mul(-5))))));
+            // its waterline: a line of foam as wide as the flesh is thick, at most, and fainter along a thin end
+            const off = d.sub(half).div(min(K.rim.mul(0.55), r.mul(0.5).add(0.4)));
+            const line = exp(off.mul(off).negate()).mul(inWater).mul(sat(r.div(4))).toVar();
+            const speed = min(length(X.xyz), 30);
+            fo.addAssign(line.mul(sat(speed.mul(0.2).add(0.04))).mul(dt).mul(1.5));
+            fo.addAssign(press.mul(sat(speed.mul(0.07))).mul(dt));
+            // (the wash along it, lapping: drawn straight into the result)
+            const lapping = sin(dot(p, vec2(0.37, 0.29)).add(clock.mul(1.3))).mul(0.5).add(0.5);
+            collarF.addAssign(line.mul(lapping.mul(0.3).add(0.2)));
+            collarH.addAssign(line.mul(0.1));
+          });
+        });
+      });
+    }
 
     // stirs: the push (once), the white on the crests that run out from it, the sea closing over a body
     const reach = float(0).toVar(), keen = float(1).toVar();
