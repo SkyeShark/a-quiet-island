@@ -23,9 +23,11 @@
 //
 // How it is made: spectrum.js (the wave model), cascades.js (the transforms), surface.js (mesh and shading), bed.js
 // (the depth layer), local.js (the local layer), veil.js (water running down what comes out of the sea), sheets.js
-// (the curtains of water that fall from the animal's arms), spray.js (white water thrown off what comes out of the
-// sea, falling back in), ripples.js (the rings of a touch), flesh.js (the animal's arms as the sea sees them: what
-// shades the water, is mirrored in it, hides the sky from it, lies in it and drips into it).
+// (the curtains of water that fall from the animal's arms, and as two more kinds of curtain the water a sliding arm
+// drives up the flank it pushes and the water a crest leaves on an arm's back sliding off its lee side), spray.js
+// (white water thrown off what comes out of the sea, falling back in), ripples.js (the rings of a touch), flesh.js
+// (the animal's arms as the sea sees them: what shades the water, is mirrored in it, hides the sky from it, lies in it
+// and drips into it).
 //
 // Two layers know about the bodies in the sea. Both are textures anchored in the world, so they sit where the piece's
 // action is and cost nothing elsewhere.
@@ -44,10 +46,11 @@
 //       the surface it wears a collar of piled water and foam, throws rings in the swell, a bow wave and a wake when it
 //       moves, and a heave of water and foam when it comes up or goes under; where an arm lies along the sea it bears
 //       on the water, which answers with a bow wave, a trough and a wake as it slides and closes over where it lay as
-//       it lifts out, throws the wind sea back off its weather flank (white where the run-up breaks) and lays it down
-//       in its lee, and washes over its back where a crest is higher than it; the bottom of the depth layer
-//       rising under the water lifts it (the head breaking the surface). Its height, sway and foam are added to the
-//       open sea's.
+//       it lifts out, piles against the flank it pushes in a mound that climbs the skin (the curtains' bow kind throws
+//       its water up the flank), throws the wind sea back off its weather flank (white where the run-up breaks) and
+//       lays it down in its lee, and washes over its back where a crest is higher than it (the curtains' wash kind
+//       runs that water off the lee side); the bottom of the depth layer rising under the water lifts it (the head
+//       breaking the surface). Its height, sway and foam are added to the open sea's.
 import { THREE } from '../world.js';
 import { parameterBlock, bandMoments, strongestWaves, omega, psi, gauss, loopOmega, LOOP_SECONDS } from './spectrum.js';
 import { makeCascades, makeReader, readPatch } from './cascades.js';
@@ -64,10 +67,10 @@ import { makeFlesh } from './flesh.js';
 // band fit across its patch, the mesh (quads across a ring, rings, the innermost quad in metres), texture filtering,
 // the depth layer's texels across its window, the grid the animal's skin is read on for it (metres), the local
 // layer's cells across and their size (metres), the spray's pieces, the curtains' stations along an arm's flank and
-// their rows, the most capsules the animal's flesh is handed to the sea as.
+// their rows (the pour's; the bow's and the wash's), the most capsules the animal's flesh is handed to the sea as.
 export const TIERS = {
-  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, skin: 0.5, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48], flesh: 64 },
-  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, skin: 0.5, local: 256, localCell: 3, spray: 8192, sheet: [42, 32], flesh: 36 },
+  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, skin: 0.5, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48], bow: [128, 24], wash: [128, 20], flesh: 64 },
+  light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, skin: 0.5, local: 256, localCell: 3, spray: 8192, sheet: [42, 32], bow: [64, 20], wash: [64, 16], flesh: 36 },
 };
 // the sea's pictures of real white water (assets/ocean/): falls.webp tiles (r a waterfall's streaks, g a bursting
 // wave's dense spray, b its drops and strands), pieces.webp holds 48 pieces of that burst (16 a channel)
@@ -240,8 +243,9 @@ export async function makeOcean(world, options = {}) {
   // stands about ten pixels wide there (never coarser than the rings round the camera give the nearest water in
   // view): the same count of vertices, quads of about the shots' own size on the screen where the eye is, coarser
   // toward the frame's edges, as round the camera. Uniforms only: nothing is built. `follow.on` false keeps the rings
-  // round the camera.
-  const follow = { on: opts.follow ?? true, cell: tier.cell, offset: new THREE.Vector2(), at: -1 };
+  // round the camera; `follow.px` is the quad's width where the view looks, in pixels (twenty: ten drew the zoomed
+  // water with no finer outline and cost the GPU its 2 x 2 shading round twice as many small triangles).
+  const follow = { on: opts.follow ?? true, px: 20, cell: tier.cell, offset: new THREE.Vector2(), at: -1 };
   const ahead = new THREE.Vector3(), low = new THREE.Vector3(), drawn = new THREE.Vector2();
   const aimMesh = (frame) => {
     if (frame?.frameId === follow.at) return;
@@ -259,7 +263,7 @@ export async function makeOcean(world, options = {}) {
     const near = low.y < -1e-3 ? Math.min(-h / low.y, t) : t;
     const fromMiddle = Math.hypot(low.x * near - follow.offset.x, low.z * near - follow.offset.y);
     const across = 2 * t * Math.tan((cam.fov * Math.PI) / 360) / Math.max(1, renderer.getDrawingBufferSize(drawn).y);
-    const want = Math.min(10 * across, Math.max(tier.cell, fromMiddle / 128));
+    const want = Math.min(follow.px * across, Math.max(tier.cell, fromMiddle / 128));
     follow.cell = tier.cell * 2 ** Math.min(3, Math.max(-1, Math.round(Math.log2(want / tier.cell))));
   };
   U.meshOffset.onRenderUpdate((frame, self) => { aimMesh(frame); self.value.copy(follow.offset); });
@@ -267,9 +271,14 @@ export async function makeOcean(world, options = {}) {
   const veil = makeVeil(world, { bed, U, size: tier.bed / 2, froth: surface.froth });
   surface.group.add(veil.mesh);
   // white water in the air: the curtains that fall from the arms and the spray thrown off everything, both cut from
-  // the photographs
+  // the photographs; and, as curtains of their own kinds, the water a sliding arm drives up the flank it pushes (the
+  // bow) and the water a crest leaves on an arm's back sliding off its lee side (the wash)
   const sheets = makeSheets(world, { columns: tier.sheet[0], rows: tier.sheet[1], U, bed, local, falls });
   surface.group.add(sheets.mesh);
+  const bows = makeSheets(world, { columns: tier.bow[0], rows: tier.bow[1], U, bed, local, falls, kind: 'bow' });
+  surface.group.add(bows.mesh);
+  const washes = makeSheets(world, { columns: tier.wash[0], rows: tier.wash[1], U, bed, local, falls, kind: 'wash' });
+  surface.group.add(washes.mesh);
   const spray = makeSpray(world, { count: tier.spray, U, bed, local, pieces });
   surface.group.add(spray.mesh);
 
@@ -485,7 +494,7 @@ export async function makeOcean(world, options = {}) {
     for (let i = closings.length - 1; i >= 0; i--) if (closings[i].age > 1.25 * closings[i].seconds) closings.splice(i, 1);
   };
   const armsOf = (kraken) => {
-    const arms = kraken.arms ?? [], scale = kraken.scale ?? 1, last = arms.map(() => null), fed = [], stretches = [];
+    const arms = kraken.arms ?? [], scale = kraken.scale ?? 1, last = arms.map(() => null), fed = [], bowJoints = [], stretches = [];
     // per joint: seconds under the sea, seconds since it came out, how long it had been under when it did
     // and where and when it last went under (for the sea closing over an arm that lies down along its length); its
     // radius, velocity and wetness now; the share of its flesh that was under when its underside last lay in the sea
@@ -502,8 +511,13 @@ export async function makeOcean(world, options = {}) {
         // the sea; when it last lifted out after lying there, and whether the sea has closed behind it since
         lies: new Float32Array(n), inSea: new Float32Array(n), liftAt: new Float32Array(n).fill(-1e9), closed: new Uint8Array(n).fill(1),
         gone: new Float32Array(n * 3),                     // where it lay (x, z) and its waterline's half-width then
+        sea: new Float32Array(n * 3),                      // its velocity as the water it moves feels it (below)
       };
     });
+    // (the water a moving joint drives takes up a new speed within a tenth of a second and lets go of one over about
+    // half a second: the water piled against a flank that stops slumps rather than vanishing, and a pose that jumps
+    // for one frame, read as no motion, does not drop the bow)
+    const TAKE = 0.06, LET_GO = 0.45;
     const drained = (seconds) => Math.max(0, Math.exp(-seconds / WET.drain) - WET.dry) / (1 - WET.dry);
     // (flesh that has been in the sea goes on dripping after its pour has run out: what the sea's drip rings take, a
     // third of the first rush after five seconds, and none once it has drained, about eight seconds out)
@@ -558,6 +572,11 @@ export async function makeOcean(world, options = {}) {
         // (a joint's speed for the water: a pose that jumps is not a motion)
         const v = vel(k), speed = Math.hypot(...v), held = speed > 60 ? 0 : 1;
         S.vel[k * 3] = v[0] * held; S.vel[k * 3 + 1] = v[1] * held; S.vel[k * 3 + 2] = v[2] * held;
+        if (dt > 0) {
+          const was = Math.hypot(S.sea[k * 3], S.sea[k * 3 + 1], S.sea[k * 3 + 2]);
+          const take = 1 - Math.exp(-dt / (speed * held >= was ? TAKE : LET_GO));
+          for (let c = 0; c < 3; c++) S.sea[k * 3 + c] += (S.vel[k * 3 + c] - S.sea[k * 3 + c]) * take;
+        }
       }
       // an arm's end coming down on the water sends out a ring (not on rock, and not while it is deep already)
       let foot = 1e9, end = n - 1;
@@ -608,8 +627,9 @@ export async function makeOcean(world, options = {}) {
         S.wet[k] = wet(k);
         S.drip[k] = S.up[k] ? Math.max(Math.min(1, S.soaked[k] / WET.soak) * dripping(S.out[k]), S.low[k] * dripping(S.lowOut[k])) : 1;
       }
-      // the flesh for the sea (flesh.js), once every arm is read; its wetness is the drips (the pours are the curtains')
-      stretches.push({ n, pts, radius: S.radius, vel: S.vel, wet: S.drip });
+      // the flesh for the sea (flesh.js), once every arm is read; its wetness is the drips (the pours are the curtains');
+      // its velocity as the water feels it
+      stretches.push({ n, pts, radius: S.radius, vel: S.sea, wet: S.drip });
       // the curtains: every joint's place, thickness, motion and wetness (sheets.js draws the water that falls from
       // the arm's flanks)
       if (emit && j < SHEET_ARMS) {
@@ -622,6 +642,15 @@ export async function makeOcean(world, options = {}) {
           q.vx = v[0] * keep; q.vy = v[1] * keep; q.vz = v[2] * keep; q.wet = S.wet[k];
         }
         sheets.feed(j, joints);
+        // (the bow and the wash: the same joints, moving as the water feels them)
+        const sea = bowJoints[j] ??= joints.map(() => ({ x: 0, y: 0, z: 0, radius: 1, vx: 0, vy: 0, vz: 0, wet: 0 }));
+        for (let k = 0; k < joints.length; k++) {
+          const q = sea[k], o = joints[k];
+          q.x = o.x; q.y = o.y; q.z = o.z; q.radius = o.radius; q.wet = o.wet;
+          q.vx = S.sea[k * 3]; q.vy = S.sea[k * 3 + 1]; q.vz = S.sea[k * 3 + 2];
+        }
+        bows.feed(j, sea);
+        washes.feed(j, sea);
       }
       for (let k = 0; k < n - 1; k++) {
         const y0 = pts[k * 3 + 1], y1 = pts[k * 3 + 4];
@@ -629,7 +658,7 @@ export async function makeOcean(world, options = {}) {
         // down on the sea and where it ploughs through it, most on the side it moves toward
         const dip = 0.5 * (dipped(k) + dipped(k + 1));
         if (emit && dip > 0.02 && dip < 0.85) {
-          const vx = 0.5 * (S.vel[k * 3] + S.vel[k * 3 + 3]), vy = 0.5 * (S.vel[k * 3 + 1] + S.vel[k * 3 + 4]), vz = 0.5 * (S.vel[k * 3 + 2] + S.vel[k * 3 + 5]);
+          const vx = 0.5 * (S.sea[k * 3] + S.sea[k * 3 + 3]), vy = 0.5 * (S.sea[k * 3 + 1] + S.sea[k * 3 + 4]), vz = 0.5 * (S.sea[k * 3 + 2] + S.sea[k * 3 + 5]);
           // (only its motion ACROSS its own line ploughs the water: flesh drawn along its length slides through it)
           const hx = pts[k * 3 + 3] - pts[k * 3], hz = pts[k * 3 + 5] - pts[k * 3 + 2], long = Math.hypot(hx, hz);
           const cross = long > 1e-3 ? (vx * hz - vz * hx) / long : 0, sweep = long > 1e-3 ? Math.abs(cross) : Math.hypot(vx, vz), down = Math.max(0, -vy);
@@ -922,6 +951,8 @@ export async function makeOcean(world, options = {}) {
       spray.set(emitters);
       spray.update(renderer, tick);
       sheets.update(renderer, tick);
+      bows.update(renderer, tick);
+      washes.update(renderer, tick);
     }
     veil.update(tick);
     surface.refreshMirror();
@@ -1020,7 +1051,7 @@ export async function makeOcean(world, options = {}) {
     group: surface.group, update, heightAt, check, describe, debug,
     uniforms: U, tiers: TIERS, tier: tierName, bands, state, follow,
     triangles: surface.triangles,
-    layers: { bed, local, veil, spray, sheets, ripples, flesh },
+    layers: { bed, local, veil, spray, sheets, bows, washes, ripples, flesh },
     setDepth(spec) {
       if (!spec) { bed.set(null); shedSources = null; grounds = []; groundLumps = []; return api; }
       const beds = [...(spec.beds ?? [])];
@@ -1079,6 +1110,7 @@ export async function makeOcean(world, options = {}) {
     },
     dispose() {
       surface.dispose(); cas.dispose(); reader?.dispose(); bed.dispose(); local.dispose(); veil.dispose(); spray.dispose(); sheets.dispose();
+      bows.dispose(); washes.dispose();
       ripples.dispose(); falls.dispose(); pieces.dispose();
     },
   };

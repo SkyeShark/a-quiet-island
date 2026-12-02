@@ -20,8 +20,11 @@
 // The ground (an island, the animal's head) comes as lumps: capsules that shade the sea and are mirrored in it as the
 // arms are, but make no wash and no drips of their own (the depth layer makes the shore's).
 //
-//   U.a[i] = (a, radius at a)      U.b[i] = (b, radius at b)      U.x[i] = (the stretch's velocity, how wet it is 0..1;
-//                                                                           for a lump ROCK or SKIN in place of that)
+//   U.a[i] = (a, radius at a)      U.b[i] = (b, radius at b)      U.x[i] = (the flesh's velocity at a, how wet the stretch
+//                                                                           is 0..1; for a lump ROCK or SKIN in place of
+//                                                                           that)
+//   U.v[i] = (the flesh's velocity at b, 0): what moves the water is read along a capsule between its ends, so two
+//            capsules of one arm agree where they meet (one velocity a capsule drew a bow in steps along the flank)
 //   U.ga[g] = (the group's axis from, its bounding radius)        U.gb[g] = (the axis to, first capsule * 8 + count)
 //   U.count, U.groups
 //
@@ -44,15 +47,24 @@ const UNDER = -1;                   // flesh whose top is this far under the sea
 // water (the wash here, the dent in local.js) is measured to them: for flesh that lies more level than it stands, the
 // line it meets the water along is the body's lowest line moved down by this share of its radius less one.
 export const SUCKERS = 1.3;
+// And its back stands higher than the radius over the joint's line: the skin's top over a lying arm, found by rays cast
+// down onto the animal at its joints, is a tenth of the radius (0.05 to 0.12 of it along the lying run, 0.5 to 0.9 m
+// for an arm 5 to 8 m thick) over the joint's height plus its radius. What a crest puts over the back (the water
+// standing over it, the sheet running off it) is measured to that top: the section's upper half taken as a half
+// ellipse this many radii high.
+export const BACK = 1.1;
 
 export function makeFlesh({ budget = MAX_FLESH } = {}) {
   const { uniform, uniformArray } = THREE;
   const mk = (n, y = 0) => Array.from({ length: n }, () => new THREE.Vector4(0, y, 0, 0));
-  const A = mk(MAX_FLESH, -1e4), B = mk(MAX_FLESH, -1e4), X = mk(MAX_FLESH), GA = mk(MAX_GROUPS, -1e4), GB = mk(MAX_GROUPS, -1e4);
+  const A = mk(MAX_FLESH, -1e4), B = mk(MAX_FLESH, -1e4), X = mk(MAX_FLESH), Vb = mk(MAX_FLESH), GA = mk(MAX_GROUPS, -1e4), GB = mk(MAX_GROUPS, -1e4);
   const U = {
-    a: uniformArray(A, 'vec4'), b: uniformArray(B, 'vec4'), x: uniformArray(X, 'vec4'),
+    a: uniformArray(A, 'vec4'), b: uniformArray(B, 'vec4'), x: uniformArray(X, 'vec4'), v: uniformArray(Vb, 'vec4'),
     ga: uniformArray(GA, 'vec4'), gb: uniformArray(GB, 'vec4'),
     count: uniform(0, 'int'), groups: uniform(0, 'int'),
+    // (what the sea's surface asks of the flesh, for measuring each part's cost: 1 what lies near, 2 the key light's
+    // shade, 4 the mirror; 7 all of it, as drawn)
+    ask: uniform(7, 'int'),
   };
   const most = Math.min(budget, MAX_FLESH);
 
@@ -110,15 +122,16 @@ export function makeFlesh({ budget = MAX_FLESH } = {}) {
         [ax, ay, az, ra] = lift(ax, ay, az, ra, bx, by, bz, rb);
         [bx, by, bz, rb] = lift(bx, by, bz, rb, ax, ay, az, ra);
         A[n].set(ax, ay, az, ra); B[n].set(bx, by, bz, rb);
-        let vx = 0, vy = 0, vz = 0, wet = 0;
-        for (let q = c.k; q <= c.e; q++) { vx += arm.vel[q * 3]; vy += arm.vel[q * 3 + 1]; vz += arm.vel[q * 3 + 2]; wet = Math.max(wet, arm.wet[q]); }
-        const m = c.e - c.k + 1;
-        X[n].set(vx / m, vy / m, vz / m, wet);
+        let wet = 0;
+        for (let q = c.k; q <= c.e; q++) wet = Math.max(wet, arm.wet[q]);
+        const va = c.k * 3, vb = c.e * 3;
+        X[n].set(arm.vel[va], arm.vel[va + 1], arm.vel[va + 2], wet);
+        Vb[n].set(arm.vel[vb], arm.vel[vb + 1], arm.vel[vb + 2], 0);
         owner[n++] = c.arm;
       }
       for (const l of lumps) {
         if (n >= MAX_FLESH) break;
-        A[n].set(l.a[0], l.a[1], l.a[2], l.ra); B[n].set(l.b[0], l.b[1], l.b[2], l.rb); X[n].set(0, 0, 0, l.skin ? SKIN : ROCK);
+        A[n].set(l.a[0], l.a[1], l.a[2], l.ra); B[n].set(l.b[0], l.b[1], l.b[2], l.rb); X[n].set(0, 0, 0, l.skin ? SKIN : ROCK); Vb[n].set(0, 0, 0, 0);
         owner[n++] = 1000 + (l.of ?? 0);
       }
       // groups: up to four neighbours of one owner
@@ -142,7 +155,7 @@ export function makeFlesh({ budget = MAX_FLESH } = {}) {
     },
     clear() { api.count = U.count.value = 0; api.groups = U.groups.value = 0; },
     // the list in plain numbers (for a look from outside)
-    list() { return Array.from({ length: api.count }, (_, i) => ({ a: A[i].toArray(), b: B[i].toArray(), x: X[i].toArray() })); },
+    list() { return Array.from({ length: api.count }, (_, i) => ({ a: A[i].toArray(), b: B[i].toArray(), x: X[i].toArray(), v: Vb[i].toArray() })); },
   };
   return api;
 }
@@ -195,15 +208,15 @@ export function fleshNear(U, p, { arms = false } = {}) {
 // lobe the flesh fills; sun: how far that flesh faces the key light; rock: 1 where what is mirrored is a lump of rock,
 // 0 where it is the animal; wash: white water where flesh meets the sea; drip: water still falling from flesh above;
 // and awash: metres of water standing over an arm's back at this point (a crest washing over it; 1000 with no arm
-// under the point).
+// under the point), and backN: the back's own surface normal under the point there (straight up with no arm under it).
 // Each group is asked only what concerns it here: what lies within a few metres of flesh (the sky it hides, the
 // wash, the drips) only near it, the shade only where the light's ray passes it, the mirror only where the lobe
 // reaches it; and how the mirrored flesh is lit is worked out once, for the stretch that fills the lobe most.
 export function fleshOver(U, { P, L, R, s1, nv, lap }) {
-  const { Loop, If, float, int, vec3, vec4, dot, max, min, length, clamp, smoothstep, sqrt, exp, mix, select, cross, normalize, abs, sign } = THREE;
+  const { Loop, If, float, int, vec3, vec4, dot, max, min, length, clamp, smoothstep, sqrt, exp, mix, select, cross, normalize, abs, sign, acos, asin } = THREE;
   const sat = (x) => clamp(x, 0, 1);
   const shade = float(1).toVar(), sky = float(1).toVar(), mirror = float(0).toVar(), sun = float(0).toVar(), wash = float(0).toVar(), drip = float(0).toVar();
-  const rock = float(0).toVar(), awash = float(1000).toVar();
+  const rock = float(0).toVar(), awash = float(1000).toVar(), backN = vec3(0, 1, 0).toVar();
   // (the stretch that fills the mirror most: its ends with their radii, and what it is)
   const bestA = vec4(0).toVar(), bestB = vec4(0).toVar(), bestKind = float(0).toVar();
   // The mirrored lobe of a rough sea: the facets' slopes turn the mirrored ray twice their angle, in full up and down
@@ -221,6 +234,9 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
   // the strip is wide and the ray goes through it, a / s * 0.8 when it is narrow, a half at its edge, nothing a few
   // deviations outside it.)
   const within = (off, a, s) => { const r = s.mul(1.41421356); return erf(off.add(a).div(r)).sub(erf(off.sub(a).div(r))).mul(0.5); };
+  // (how many of the lobe's deviations off the ray a body may stand and still be asked: beyond 2.6 of them a body
+  // fills under half a hundredth of the lobe)
+  const TAIL = 2.6;
   Loop({ start: int(0), end: U.groups, type: 'int', condition: '<', name: 'g' }, ({ g }) => {
     const GA = U.ga.element(g).toVar(), GB = U.gb.element(g).toVar();
     const gu = GB.xyz.sub(GA.xyz).toVar(), gw = P.sub(GA.xyz).toVar();
@@ -239,8 +255,10 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
     const gm = clamp(gwu.sub(gwr.mul(gur)).div(max(guu.sub(gur.mul(gur)), 1e-6)), 0, 1).toVar();
     const gq = GA.xyz.add(gu.mul(gm)).sub(P).toVar(), gdq = max(length(gq), 0.3).toVar();
     const gdir = gq.div(gdq).toVar(), goff = gdir.sub(R).toVar(), ga = min(GA.w.div(gdq), 2).toVar();
-    const seen = abs(dot(goff, upR)).lessThan(ga.add(sv.mul(3.2))).and(abs(dot(goff, sideR)).lessThan(ga.add(sh.mul(3.2))))
-      .and(dot(gdir, R).greaterThan(-0.1)).toVar();
+    const seen = abs(dot(goff, upR)).lessThan(ga.add(sv.mul(TAIL))).and(abs(dot(goff, sideR)).lessThan(ga.add(sh.mul(TAIL))))
+      .and(dot(gdir, R).greaterThan(-0.1)).and(U.ask.bitAnd(int(4)).greaterThan(int(0))).toVar();
+    near.assign(near.and(U.ask.bitAnd(int(1)).greaterThan(int(0))));
+    lit.assign(lit.and(U.ask.bitAnd(int(2)).greaterThan(int(0))));
     If(near.or(lit).or(seen), () => {
       const code = int(GB.w).toVar(), first = code.div(int(8)).toVar(), end = first.add(code.sub(first.mul(int(8)))).toVar();
       // (what is drawn from within a few metres of flesh fades out toward the edge of `near`, so no edge shows)
@@ -257,23 +275,32 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
           // takes when it lies overhead, a third of that when it stands at the horizon)
           const over = max(off.y.negate().div(dP), 0);
           sky.assign(min(sky, float(1).sub(sat(rP.div(max(dP, rP))).mul(over.mul(0.67).add(0.33)).mul(0.92).mul(fade))));
-          // (white water where the flesh's surface is within a wave's height of the sea's: it reaches further where and
-          // when the water laps higher; a lump of ground makes neither: the depth layer knows the shore)
           const arm = select(X.w.lessThan(-0.5), float(0), float(1)).toVar();
-          const reach = lap.mul(1.5).add(0.55);
-          // (lying flesh meets the water with its suckers: measured from its middle line moved down to put its lowest
-          // line at their rims)
-          const lies = smoothstep(0.35, 0.7, length(u.xz).div(max(length(u), 1e-3)));
-          const dS = length(off.add(vec3(0, rP.mul(SUCKERS - 1).mul(lies), 0)));
-          wash.assign(max(wash, smoothstep(reach.mul(0.15), reach, dS.sub(rP)).oneMinus().mul(arm)));
           // ---- water still running off flesh that stands over this point of the sea
           const uh = u.xz.toVar(), tH = sat(dot(w.xz, uh).div(max(dot(uh, uh), 1e-4))).toVar();
           const cH = A.xyz.add(u.mul(tH)).toVar(), rH = mix(A.w, B.w, tH).toVar();
           const dH = length(P.xz.sub(cH.xz)).toVar();
           drip.assign(max(drip, max(X.w, 0).mul(smoothstep(rH.mul(0.6), rH.mul(1.2), dH).oneMinus()).mul(smoothstep(0.3, 1.5, cH.y.sub(rH.mul(0.4)).sub(P.y)))));
-          // ---- water standing over an arm's back here: the sea's surface is drawn above it (a crest washing over)
-          If(dH.lessThan(rH).and(arm.greaterThan(0.5)), () => {
-            awash.assign(min(awash, P.y.sub(cH.y.add(sqrt(max(rH.mul(rH).sub(dH.mul(dH)), 0))))));
+          // (the wash and the water over a back are asked only of a stretch whose surface is within reach of the point:
+          // both are nothing further off, the wash beyond its reach of a little over two metres, the water over a back
+          // beyond a metre over the skin; most stretches of a group near a point are tens of metres from it)
+          If(dP.lessThan(rP.mul(BACK + 0.3).add(2.5)), () => {
+            // (white water where the flesh's surface is within a wave's height of the sea's: it reaches further where
+            // and when the water laps higher; a lump of ground makes neither: the depth layer knows the shore)
+            const reach = lap.mul(1.5).add(0.55);
+            // (lying flesh meets the water with its suckers: measured from its middle line moved down to put its lowest
+            // line at their rims)
+            const lies = smoothstep(0.35, 0.7, length(u.xz).div(max(length(u), 1e-3)));
+            const dS = length(off.add(vec3(0, rP.mul(SUCKERS - 1).mul(lies), 0)));
+            wash.assign(max(wash, smoothstep(reach.mul(0.15), reach, dS.sub(rP)).oneMinus().mul(arm)));
+            // ---- water standing over an arm's back here: the sea's surface is drawn above it (a crest washing over)
+            If(dH.lessThan(rH).and(arm.greaterThan(0.5)), () => {
+              const top = cH.y.add(sqrt(max(rH.mul(rH).sub(dH.mul(dH)), 0)).mul(BACK)).toVar();
+              If(P.y.sub(top).lessThan(awash), () => {
+                awash.assign(P.y.sub(top));
+                backN.assign(normalize(vec3(P.x.sub(cH.x), top.sub(cH.y), P.z.sub(cH.z)).add(vec3(0, 1e-3, 0))));
+              });
+            });
           });
         });
         If(lit, () => {
@@ -286,7 +313,13 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
           const soft = t.mul(0.04).add(0.45);
           shade.assign(min(shade, smoothstep(rs.sub(soft), rs.add(soft), gap)));
         });
-        If(seen, () => {
+        // (a stretch whose bounding sphere stands further off the mirrored ray, as seen from here, than the lobe's tail
+        // fills none of it, and is asked no further: of a group the mirror reaches, most stretches are such; and once
+        // a stretch fills the whole lobe, no other can fill more)
+        const sc = A.xyz.add(B.xyz).mul(0.5).sub(P).toVar(), sd = max(length(sc), 1e-3).toVar();
+        const sr = sqrt(uu).mul(0.5).add(max(A.w, B.w)).toVar();
+        const inLobe = sd.lessThan(sr).or(acos(clamp(dot(sc, R).div(sd), -1, 1)).sub(asin(min(sr.div(sd), 1))).lessThan(sv.mul(TAIL).add(0.15)));
+        If(seen.and(inLobe).and(mirror.lessThan(0.97)), () => {
           // ---- the mirrored ray: how much of its lobe the stretch fills
           const ur = dot(u, R).toVar(), wr = dot(w, R).toVar();
           const m = clamp(wu.sub(wr.mul(ur)).div(max(uu.sub(ur.mul(ur)), 1e-6)), 0, 1).toVar();
@@ -304,7 +337,7 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
           const spreadAcross = sqrt(sl.mul(sl).mul(sv2).add(cl.mul(cl).mul(sh2))).toVar();
           const xo = dot(offset, across).toVar();
           // (a stretch more than a little over three deviations off the ray, across it, fills none of it)
-          If(abs(xo).lessThan(a.add(spreadAcross.mul(3.2))), () => {
+          If(abs(xo).lessThan(a.add(spreadAcross.mul(TAIL))), () => {
             const spreadLie = sqrt(cl.mul(cl).mul(sv2).add(sl.mul(sl).mul(sh2)));
             const ended = select(m.lessThan(1e-4).or(m.greaterThan(0.9999)), float(1), float(0));
             const short = mix(float(1), erf(a.sub(abs(dot(offset, lie))).div(spreadLie.mul(1.41421356))).mul(0.5).add(0.5), ended);
@@ -330,5 +363,5 @@ export function fleshOver(U, { P, L, R, s1, nv, lap }) {
     sun.assign(max(dot(n, L), 0));
     rock.assign(select(bestKind.lessThan(-0.5).and(bestKind.greaterThan(-1.5)), float(1), float(0)));
   });
-  return { shade, sky, mirror, sun, rock, wash, drip, awash };
+  return { shade, sky, mirror, sun, rock, wash, drip, awash, backN };
 }

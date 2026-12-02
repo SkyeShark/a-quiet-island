@@ -339,9 +339,13 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
   const turn = select(isMist, seed.w.mul(6.2831853).add(clockU.mul(seed.z.sub(0.5)).mul(0.25)), atan(vView.y, vView.x)).toVar();
   material.rotationNode = turn;
   // per card: how much key light gets past the arms, the animal's lights at night, how high each corner stands over
-  // the sea, and which way the light lies across the card
-  const vShade = varying(shadeAt(U.flesh, pR.xyz, U.lightDir));
-  const vGlow = varying(Fn(() => {
+  // the sea, and which way the light lies across the card. (Worked out only for a card that is drawn: one not in
+  // flight is drawn at no size, and nine cards in ten are such at any moment; each of these asks every stretch of
+  // the animal's flesh or every one of its lights.)
+  const drawn = alive.and(filled.lessThan(0.4));
+  const whileDrawn = (node, otherwise) => Fn(() => { const r = float(otherwise).toVar(); If(drawn, () => { r.assign(node); }); return r; })();
+  const vShade = varying(whileDrawn(shadeAt(U.flesh, pR.xyz, U.lightDir), 1));
+  const vGlow = varying(whileDrawn(Fn(() => {
     const sum = float(0).toVar();
     Loop({ start: int(0), end: U.glowCount, type: 'int', condition: '<' }, ({ i }) => {
       const A = U.glowSegments.element(i.mul(2)), B = U.glowSegments.element(i.mul(2).add(1));
@@ -350,7 +354,7 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
       sum.addAssign(B.w.mul(A.w.mul(A.w)).div(dp.mul(dp).add(A.w.mul(A.w))));
     });
     return sum;
-  })());
+  })(), 0));
   const corner = uv().sub(0.5);
   const lift = corner.x.mul(wide).mul(sin(turn)).add(corner.y.mul(tall).mul(cos(turn))).mul(cameraViewMatrix[1][1]);
   // where this corner of the card stands (sized and turned in the view's plane about its middle, as it is drawn) and how
@@ -362,8 +366,8 @@ export function makeSpray(world, { count = 24576, U, bed, local, pieces }) {
   const flat = vec2(cx.mul(cos(turn)).sub(cy.mul(sin(turn))), cx.mul(sin(turn)).add(cy.mul(cos(turn))));
   const right = vec3(cameraViewMatrix[0][0], cameraViewMatrix[1][0], cameraViewMatrix[2][0]);
   const upward = vec3(cameraViewMatrix[0][1], cameraViewMatrix[1][1], cameraViewMatrix[2][1]);
-  const vFlesh = varying(fleshNear(U.flesh, pR.xyz.add(right.mul(flat.x)).add(upward.mul(flat.y)), { arms: true }));
-  const vAbove = varying(pR.y.add(lift).sub(seaAt(pR.xz)));
+  const vFlesh = varying(whileDrawn(fleshNear(U.flesh, pR.xyz.add(right.mul(flat.x)).add(upward.mul(flat.y)), { arms: true }), 1000));
+  const vAbove = varying(whileDrawn(pR.y.add(lift).sub(seaAt(pR.xz)), 0));
   const lightView = cameraViewMatrix.mul(vec4(U.lightDir, 0)).xy;
   const vToLight = varying(vec2(lightView.x.mul(cos(turn)).add(lightView.y.mul(sin(turn))), lightView.y.mul(cos(turn)).sub(lightView.x.mul(sin(turn)))));
   const vAge = varying(sat(float(1).sub(pR.w.div(max(lifeR, 1e-3)))));          // 0 new .. 1 at its end

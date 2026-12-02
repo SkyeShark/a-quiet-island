@@ -407,8 +407,9 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
       if (opts.debug === 'wash') return vec4(over.wash, over.drip, churned, 1);
       if (opts.debug === 'lying') return vec4(local ? local.lyingAt(rest).x : float(0), sat(over.awash), local ? local.lyingAt(rest).y : float(0), 1);
       churned.assign(max(churned, over.wash.mul(U.fleshWash).mul(0.9)));
-      // water washing over an arm's back: white where it is thin and tumbling (a few centimetres to most of a metre)
-      churned.assign(max(churned, sat(over.awash.div(0.06)).mul(sat(float(1).sub(over.awash.div(0.9)))).mul(0.7).mul(U.fleshSheet)));
+      // water washing over an arm's back: a sheet you see the skin through (below), white only where it is thin and
+      // tearing, along its edges where it runs out over the skin (a few centimetres)
+      churned.assign(max(churned, sat(over.awash.div(0.025)).mul(sat(float(1).sub(over.awash.div(0.14)))).mul(0.75).mul(U.fleshSheet)));
       // rings where its water falls into the sea: drawn while a pixel can hold a ripple; beyond that the water there
       // is only rougher
       const dripping = over.drip.mul(U.fleshDrip).toVar();
@@ -468,7 +469,17 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const boilAt = (o) => foamMap.sample(rest.add(o).div(14.3).add(vec2(T.mul(31 / 1024), T.mul(-19 / 1024)))).r;
     const boil = vec2(boilAt(vec2(0.25, 0)).sub(boilAt(vec2(-0.25, 0))), boilAt(vec2(0, 0.25)).sub(boilAt(vec2(0, -0.25))))
       .mul(2).mul(U.churnBoil).mul(churned);
-    const slope = waves.xy.add(boil).add(ringSlope), variance = waves.z.add(churned.mul(U.churnRough)).add(ringRough);
+    let slope = waves.xy.add(boil).add(ringSlope), variance = waves.z.add(churned.mul(U.churnRough)).add(ringRough);
+    // Water washing over an arm's back lies on it as a sheet, its surface following the back's own slope and smooth:
+    // the thinner it is, the more its facets are the back's (seen less aslant than the open sea round it, so the skin
+    // shows through it, and mirroring the sky as a glassy hump over the back, as a crest that runs over a whale's back
+    // does), and the stiller
+    if (over) {
+      const sheet = smoothstep(0.9, 0.08, over.awash).mul(step(-0.05, over.awash)).mul(U.fleshSheet).toVar();
+      const bn = over.backN;
+      slope = mix(slope, vec2(bn.x.negate(), bn.z.negate()).div(max(bn.y, 0.2)), sheet.mul(0.85));
+      variance = variance.mul(float(1).sub(sheet.mul(0.7)));
+    }
     const { N0, N, nv, s2, s1, R } = facing(V, slope, variance);
 
     if (opts.debug === 'normal') return vec4(N0.xzy.mul(vec3(0.5, 0.5, 0.5)).add(vec3(0.5, 0.5, 0)), 1);
