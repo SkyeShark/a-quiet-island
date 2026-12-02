@@ -69,7 +69,7 @@ import { makeFlesh } from './flesh.js';
 // layer's cells across and their size (metres), the spray's pieces, the curtains' stations along an arm's flank and
 // their rows (the pour's; the bow's and the wash's), the most capsules the animal's flesh is handed to the sea as.
 export const TIERS = {
-  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, skin: 0.5, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48], bow: [128, 24], wash: [128, 20], flesh: 64 },
+  full: { N: 512, nHi: 128, nLo: [9.93, 11.31, 10.71, 11.87], ringQuads: 256, levels: 13, cell: 0.125, anisotropy: 8, bed: 1024, skin: 0.5, local: 512, localCell: 1.5, spray: 24576, sheet: [84, 48], bow: [128, 24], wash: [128, 24], flesh: 64 },
   light: { N: 256, nHi: 64, nLo: [7.31, 8.29, 7.73, 8.87], ringQuads: 128, levels: 13, cell: 0.25, anisotropy: 4, bed: 512, skin: 0.5, local: 256, localCell: 3, spray: 8192, sheet: [42, 32], bow: [64, 20], wash: [64, 16], flesh: 36 },
 };
 // the sea's pictures of real white water (assets/ocean/): falls.webp tiles (r a waterfall's streaks, g a bursting
@@ -176,6 +176,9 @@ export async function makeOcean(world, options = {}) {
     // at night, water that breaks glows faintly (morild: the bioluminescent plankton of a northern summer sea, lit by
     // being stirred): the shore's surges, the bodies' churn, the spray's landings. 0 turns it off
     morild: uniform(1), morildColor: uniform(new THREE.Color(0.022, 0.15, 0.125)), night: uniform(0),
+    // how strongly it glows through its grain (the froth's bubbles, a mean of about a third): about a quarter of the old
+    // even glow over white water
+    morildGlow: uniform(0.5),
     // White water under the moon. The sky shows its own clouds silver-white where the moon lights them, far brighter
     // than the scene's key light alone would make a white thing (it draws the night as an eye used to the dark sees
     // it); foam and spray are the sea's white things, so at night their share of the key light is raised by this
@@ -234,7 +237,7 @@ export async function makeOcean(world, options = {}) {
   const [falls, pieces] = await Promise.all([picture('falls', { repeat: true, anisotropy: 16 }), picture('pieces', { repeat: false, anisotropy: tier.anisotropy })]);
   const surface = makeSurface(world, { N, cascades: cas.cascades, U, opts: { ...tier, debug: look, cloudShadows: opts.cloudShadows }, layers: { bed, local, ripples }, burst: falls });
   world.scene.add(surface.group);
-  Object.assign(U, { cellSize: surface.cellSize, lightDir: surface.lightDir, lightColor: surface.lightColor, skyIrradiance: surface.skyIrradiance });
+  Object.assign(U, { cellSize: surface.cellSize, lightDir: surface.lightDir, lightColor: surface.lightColor, skyIrradiance: surface.skyIrradiance, skyAt: surface.skyAt });
   // The mesh where the eye looks closely. Round the camera the rings' quads are about a hundredth of their distance,
   // a few pixels at the shots' own lenses; through a lens narrowed to a sixth (the viewer's zoom) they were sixty to a
   // hundred and fifty pixels, and the water met the flesh and stood against the sky in straight facets that long.
@@ -277,7 +280,7 @@ export async function makeOcean(world, options = {}) {
   surface.group.add(sheets.mesh);
   const bows = makeSheets(world, { columns: tier.bow[0], rows: tier.bow[1], U, bed, local, falls, kind: 'bow' });
   surface.group.add(bows.mesh);
-  const washes = makeSheets(world, { columns: tier.wash[0], rows: tier.wash[1], U, bed, local, falls, kind: 'wash' });
+  const washes = makeSheets(world, { columns: tier.wash[0], rows: tier.wash[1], U, bed, local, falls, froth: surface.froth, kind: 'wash' });
   surface.group.add(washes.mesh);
   const spray = makeSpray(world, { count: tier.spray, U, bed, local, pieces });
   surface.group.add(spray.mesh);

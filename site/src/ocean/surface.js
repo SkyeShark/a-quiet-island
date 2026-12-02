@@ -624,11 +624,14 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     const foam = max(capsCover, churnCover).mul(U.foamAmount).toVar();
     const fresh = churnCover.div(max(max(capsCover, churnCover), 1e-3));
     const lit = mix(sea, mix(capsLit, churnLit, fresh), foam).toVar();
-    // morild: at night the stirred water glows, most where it breaks white and where the shore's surges wash, in
-    // flickering grains (the lace's finest cells, drawn anew as the glints are)
-    const stirred = max(white, churned.mul(0.6)).add(caps.mul(0.3));
-    const grains = fCell(floor(rest.div(0.6)), U.glintStep.mul(0.5).floor()).x.mul(0.7).add(0.3);
-    lit.addAssign(vec3(U.morildColor).mul(stirred).mul(grains).mul(U.night).mul(U.morild));
+    // morild: at night the stirred water glows, faintly, most where it breaks white and where the shore's surges wash,
+    // in a fine flickering grain: the froth's own bubbles (random cells, filtered, so no lattice shows at any zoom),
+    // moved to a new place in the tile five times a second. (Its grains had been squares 0.6 m across, a checkerboard at
+    // 6x, and at four times this strength it lit every white thing round a lying arm as one teal field.)
+    const stirred = max(white, churned.mul(0.6)).add(caps.mul(0.3)).toVar();
+    const hop = U.glintStep.mul(0.5).floor().toVar();
+    const flicker = frothMap.sample(afloat.div(2.3).add(vec2(hop.mul(0.371).fract(), hop.mul(0.617).fract()))).r;
+    lit.addAssign(vec3(U.morildColor).mul(stirred.mul(flicker).mul(U.morildGlow)).mul(U.night).mul(U.morild));
     if (opts.debug === 'foam') return vec4(vec3(foam), 1);
 
     // ---- distance: into the sky. The air between is measured along a round Earth: from eye height h the sea
@@ -680,8 +683,11 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
   const triangles = centre.geometry.index.count / 3 + rings.geometry.index.count / 3 * (opts.levels - 1);
   // the sky's light on a level surface (irradiance), for whatever else the sea draws
   const skyIrradiance = (mirror ? pmremTexture(mirror.texture, vec3(0, 1, 0), float(1)) : skyBehind(vec3(0, 1, 0))).mul(Math.PI);
+  // the sky as the sea mirrors it along a ray R at a roughness, for water the sea draws elsewhere (the film running
+  // off an arm's back): the same prefiltered copy, held as the sea holds it
+  const skyAt = (R, rough) => (mirror ? min(pmremTexture(mirror.texture, R, rough), skyBehind(R, false).mul(U.envClamp).add(0.02)) : skyBehind(R));
   return {
-    group, centre, rings, triangles, cellSize, lightDir, lightColor, refreshMirror, skyIrradiance, froth,
+    group, centre, rings, triangles, cellSize, lightDir, lightColor, refreshMirror, skyIrradiance, skyAt, froth,
     dispose() {
       group.removeFromParent();
       for (const mesh of [centre, rings]) { mesh.geometry.dispose(); mesh.material.dispose(); }

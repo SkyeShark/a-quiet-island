@@ -28,9 +28,15 @@
 // upward as the water climbs (its height a share of v^2 / 2g); the points rise beside the skin, fall forward onto the
 // mound, and the sheet they make is white water almost at once. Every row lasts two seconds.
 // The wash (kind 'wash'): where a crest stands over the back of flesh lying in the sea (the local layer's `lying` z),
-// the water runs over the top and down the lee side (the side the wind sea runs toward) as a thin sheet on the skin
-// into the lee water: each station on the lee flank lets go of a point just past the top, which slides down the skin
-// (held on it, quickening as the skin steepens) until it plunges into the sea there, white. Every row lasts a second.
+// the water runs over the top and down the lee side (the side the wind sea runs toward) as a thin film on the skin:
+// each station on the lee flank lets go of a point just past the top, which slides down the skin, held on it and
+// quickening as the skin steepens, for as long as the skin's curve can turn it; where it runs faster than that it
+// leaves the skin and falls freely into the lee water, a sheet pouring off the flank. Every row lasts a second and a
+// half. A wash is drawn as the water it is, not from the waterfall's picture: a clear film that mirrors the sky as
+// the sea does and shows the skin through it (darkened, as wet skin is), its ripples catching the key light in glints,
+// and lace (the sea's own froth, carried with the water and drawn out along its flow) where it breaks: as it plunges
+// into the lee water, where it runs thin and fast, as a free sheet falls. Its edges are cut by a field carried with the
+// water, never by its stations.
 // What the curtain looks like is cut from two photographs of real water (assets/ocean/falls.webp): a 60 m
 // waterfall's streaks and a bursting wave's clumps and drops. The streaks, read long along the fall and carried
 // by the water (a place in them stays with the water that left the flesh then), are the ROPES a curtain gathers
@@ -47,14 +53,18 @@ import { shadeAt, fleshNear, BACK } from './flesh.js';
 export const SHEET_ARMS = 8, SHEET_JOINTS = 48;
 const G = 9.81;
 const CARRY = 12;                   // metres of picture a second of pouring lays down (its nominal speed)
-// how long a row lasts: a pour's water falls 40 m in it; a bow's rises and falls back; a wash slides off a back
-const LASTS = { pour: 3.0, bow: 2.0, wash: 1.0 };
+// how long a row lasts: a pour's water falls 40 m in it; a bow's rises and falls back; a wash slides off a back (or
+// leaves it and falls into the lee water)
+const LASTS = { pour: 3.0, bow: 2.0, wash: 1.5 };
+// the wash's own pattern (its ripples, its lace, the field that cuts its edges) is carried with the water at about the
+// water's own speed, so it keeps its shape on the skin; every length of it along the flow divides WRAP
+const FLOW = 4.5, WRAP = 2400;
 
-export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, falls, kind = 'pour' }) {
+export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, falls, froth = null, kind = 'pour' }) {
   const {
     Fn, If, Loop, Discard, wgslFn, instancedArray, uniform, uniformArray, instanceIndex, positionGeometry, cameraPosition, texture, varying,
     float, int, uint, vec2, vec3, vec4, floor, sqrt, exp, max, min, abs, cos, sin, dot, cross, normalize, length, mix, clamp,
-    smoothstep, select, pow, dFdx, dFdy,
+    smoothstep, select, pow, dFdx, dFdy, reflect,
   } = THREE;
   const sat = (x) => clamp(x, 0, 1);
   const BOW = kind === 'bow', WASH = kind === 'wash';
@@ -68,6 +78,8 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   // speed along the skin, not a velocity)
   const P = instancedArray(new Float32Array(COUNT * 4).map((_, i) => (i % 4 === 1 ? -1e4 : 0)), 'vec4');
   const V = instancedArray(COUNT, 'vec4');
+  // (a wash: the skin's outward normal under each point held on it (w 1), for the film's surface; w 0 once it has left)
+  const NRM = WASH ? instancedArray(COUNT, 'vec4') : null;
   const jointA = Array.from({ length: SHEET_ARMS * SHEET_JOINTS }, () => new THREE.Vector4(0, -1e4, 0, 1));
   const jointB = Array.from({ length: SHEET_ARMS * SHEET_JOINTS }, () => new THREE.Vector4());
   const armData = Array.from({ length: SHEET_ARMS }, () => new THREE.Vector4());      // (joints, metres between joints, 0, 0)
@@ -80,12 +92,21 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     foam: uniform(BOW ? 0.08 : WASH ? 0.06 : 0.05),   // foam cover a landing point of a full curtain gives the water (local layer)
     thin: uniform(1.5),            // how fast a curtain thins as it falls (its water over 1 + this times the seconds squared)
     veil: uniform(0.22),           // how thick the fine spray round a curtain's ropes is
-    opacity: uniform(0.85),
+    opacity: uniform(WASH ? 1 : 0.85),
     // the bow: how high the water climbs the flank, a share of the head its speed across gives (v^2 / 2g); how much
     // faster than the flesh it is thrown forward, a share of that speed
     climb: uniform(0.75), kick: uniform(0.22),
-    // the wash: how fast the water runs off the top (m/s), and how fast the skin's friction slows it (per second)
-    run: uniform(2.2), drag: uniform(0.8),
+    // the wash: how fast the water runs off the top (m/s), and how fast the skin's friction slows it (per second);
+    // how much harder than a lone drop a film keeps to the skin's curve (it leaves the skin where its speed squared
+    // passes this times the curve's radius times the share of gravity pressing it on)
+    run: uniform(2.2), drag: uniform(0.8), cling: uniform(1.2),
+    // the wash as it is drawn: how much of the skin's own light comes back through the film (wet skin is darker), the
+    // ripples' height and the glints' strength (1: as worked out), and how much lace it carries
+    // and how much of the sky's mirror the film adds over a skin the animal draws wet already (1: the film's own Fresnel)
+    through: uniform(0.9), ripple: uniform(1), glint: uniform(1), lace: uniform(1.2), sheen: uniform(0.8),
+    // how far into the skin (along its normal, metres) a film held on it may lie and still be drawn over it (it is
+    // drawn toward the eye along its own ray by this over the cosine there: only its depth changes)
+    lift: uniform(0.3),
   };
   const hash = wgslFn(/* wgsl */`
     fn sheetHash(a: u32, b: u32) -> vec2<f32> {
@@ -161,11 +182,12 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
       const flatEnough = smoothstep(0.6, 0.85, level).mul(smoothstep(0.8, 2.0, radius)).mul(real);
       const amount = sat(over.div(0.2)).mul(lee).mul(flatEnough).mul(smoothstep(0.05, 0.25, middle.y.add(radius.mul(BACK)).sub(sea))).toVar();
       const film = min(over.mul(0.5).add(0.06), 0.3).toVar();
-      const start = float(0.12);
-      const up = down.negate();
+      // (just past the top, not along one line: where the water comes over wanders along the arm and in time)
+      const start = float(0.12).add(sin(c.mul(0.91).add(clock.mul(0.7)).add(float(arm).mul(1.3))).mul(sin(c.mul(0.37).sub(clock.mul(0.43)))).mul(0.07));
+      const up = down.negate().toVar();
       // (on the section's upper half: a half ellipse BACK radii high and a radius wide, the film over it)
       const lip = middle.add(up.mul(cos(start).mul(radius.mul(BACK).add(film))).add(outL.mul(sin(start).mul(radius.add(film))))).toVar();
-      return { lip, leave: vec3(start, K.run.add(sqrt(over.mul(G))), 0), amount, wet, middle, outL, up, radius, film, sea };
+      return { lip, leave: vec3(start, K.run.add(sqrt(over.mul(G))), 0), amount, wet, middle, outL, up, radius, film, sea, vf };
     }
     // the two lines water leaves from: high on the flanks while it pours hard, closing under the flesh as it drains
     const turn = K.spread.mul(mix(float(0.3), float(1), wet)).mul(side);
@@ -199,24 +221,22 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     // so every point of a wash asks it)
     const at = WASH ? stationOf(col) : null;
     const p = P.element(id).toVar(), v = V.element(id).toVar();
+    const nrm = WASH ? vec4(0).toVar() : null;
     const dt = dtU;
     If(rank.equal(int(0)), () => {
       // the row still on the flesh
       const here = at ?? stationOf(col);
       p.assign(vec4(here.lip, here.amount));
       v.assign(vec4(here.leave, 0));
+      if (WASH) {
+        // (the outward normal of the section's half ellipse where the water comes over)
+        const a0 = max(here.radius.add(here.film), 0.3), b0 = max(here.radius.mul(BACK).add(here.film), 0.3), s0 = here.leave.x;
+        nrm.assign(vec4(normalize(here.outL.mul(sin(s0).div(a0)).add(here.up.mul(cos(s0).div(b0)))), 1));
+      }
     }).Else(() => {
       const before = p.y.toVar();
-      if (WASH) {
-        // held on the skin: it slides round the flesh from the top, quickening as the skin steepens under it and
-        // slowed by the skin's drag, carried by the flesh as it moves (its place is worked out from where the flesh is now)
-        const turned = v.x.toVar(), run = v.y.toVar();
-        run.assign(run.add(sin(turned).mul(G).mul(dt)).mul(exp(dt.negate().mul(K.drag))));
-        turned.assign(min(turned.add(run.div(max(at.radius.add(at.film), 0.5)).mul(dt)), 2.6));
-        p.xyz.assign(at.middle.add(at.up.mul(cos(turned).mul(at.radius.mul(BACK).add(at.film)))).add(at.outL.mul(sin(turned).mul(at.radius.add(at.film)))));
-        v.x.assign(turned); v.y.assign(run);
-      } else {
-        // in free fall; the air takes a little of its speed and gives it the wind's, more as it breaks up
+      // in free fall; the air takes a little of its speed and gives it the wind's, more as it breaks up
+      const fall = () => {
         const loose = smoothstep(0.4, 2.2, v.w);
         const keep = exp(dt.negate().mul(mix(float(0.04), float(0.3), loose)));
         const wind = vec2(U.windAlong.x, U.windAlong.y).mul(4);
@@ -225,7 +245,35 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
         v.z.assign(mix(v.z.mul(keep), wind.y, take));
         v.y.assign(v.y.sub(dt.mul(G)).mul(keep));
         p.xyz.addAssign(v.xyz.mul(dt));
-      }
+      };
+      if (WASH) {
+        // Held on the skin while the skin's curve can hold it: it slides round the flesh from the top, quickening as
+        // the skin steepens under it and slowed by the skin's drag, carried by the flesh as it moves (its place is
+        // worked out from where the flesh is now). Where it runs faster than the curve can turn it (its speed squared
+        // over the curve's radius more than the share of gravity pressing it on, `cling` times), and always past the
+        // flank's widest line, it leaves the skin with its speed along it and the flesh's own, and falls freely from
+        // then on: a sheet pouring off the flank. (A point that has left is told by the sign of its water.)
+        If(p.w.greaterThanEqual(0), () => {
+          const turned = v.x.toVar(), run = v.y.toVar();
+          run.assign(run.add(sin(turned).mul(G).mul(dt)).mul(exp(dt.negate().mul(K.drag))));
+          turned.assign(min(turned.add(run.div(max(at.radius.add(at.film), 0.5)).mul(dt)), 2.6));
+          const a = max(at.radius.add(at.film), 0.3).toVar(), b = max(at.radius.mul(BACK).add(at.film), 0.3).toVar();
+          const sT = sin(turned).toVar(), cT = cos(turned).toVar();
+          const place = at.middle.add(at.up.mul(cT.mul(b))).add(at.outL.mul(sT.mul(a))).toVar();
+          const normal = normalize(at.outL.mul(sT.div(a)).add(at.up.mul(cT.div(b))));
+          const along = normalize(at.outL.mul(cT.mul(a)).sub(at.up.mul(sT.mul(b))));
+          const curve = pow(a.mul(a).mul(cT.mul(cT)).add(b.mul(b).mul(sT.mul(sT))), 1.5).div(a.mul(b));
+          const pressed = max(normal.y, 0).mul(G).mul(curve).mul(K.cling);
+          If(run.mul(run).greaterThan(pressed).and(run.greaterThan(0.8)).and(place.y.greaterThan(at.sea.add(0.03))), () => {
+            v.assign(vec4(along.mul(run).add(at.vf), v.w));
+            p.assign(vec4(place, p.w.negate().sub(1e-5)));
+          }).Else(() => {
+            p.xyz.assign(place);
+            v.x.assign(turned); v.y.assign(run);
+            nrm.assign(vec4(normal, 1));
+          });
+        }).Else(fall);
+      } else fall();
       v.w.addAssign(dt);
       // through the sea's surface (it falls on under it, unseen, until its row runs out): the water there goes white,
       // a little either side of where the point lands, so the foam of a row fills the gaps between its points
@@ -233,12 +281,13 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
         const sea = seaAt(p.xz).sub(BOW || WASH ? 0.15 : 0.4);
         If(before.greaterThanEqual(sea).and(p.y.lessThan(sea)), () => {
           const r = hash(uint(id), uint(clock.mul(977)));
-          local.deposit(p.xz.add(r.sub(0.5).mul(BOW || WASH ? 2.5 : 5)), K.foam.mul(p.w));
+          local.deposit(p.xz.add(r.sub(0.5).mul(BOW || WASH ? 2.5 : 5)), K.foam.mul(abs(p.w)));
         });
       }
     });
     P.element(id).assign(p);
     V.element(id).assign(v);
+    if (WASH) NRM.element(id).assign(nrm);
   })().compute(COUNT, [64]).setName(`ocean_sheets${kind === 'pour' ? '' : `_${kind}`}`);
 
   // ---- drawing ---------------------------------------------------------------------------------------------------
@@ -257,14 +306,26 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   const colOf = int(positionGeometry.x.add(0.5)), rankOf = int(positionGeometry.y.add(0.5));
   const slot = head.sub(rankOf).add(int(rows)).mod(int(rows)).mul(int(COLS)).add(colOf);
   const pR = P.element(slot), vR = V.element(slot);
-  material.positionNode = pR.xyz;
+  // (a wash's film is placed on the section's ideal half ellipse, and the real skin stands a few tenths of a metre in
+  // or out of it: tested against the skin where it is, the film hid inside the flesh but for jagged shards. So a film
+  // held on the skin is drawn moved toward the eye along its own ray, which leaves its pixel where it is and lets it
+  // pass the skin wherever the skin stands up to `lift` over it along the skin's normal: that is `lift` over the
+  // cosine between the normal and the eye along the ray, the more the more the eye grazes the skin (at most 3 m);
+  // water that has left the skin is drawn where it is)
+  const liftBy = (p, n) => {
+    const toEyeV = normalize(cameraPosition.sub(p)).toVar(), c = dot(n.xyz, toEyeV).toVar();
+    return toEyeV.mul(min(K.lift.div(max(c, 0.1)), 3).mul(select(n.w.greaterThan(0.5).and(c.greaterThan(0.02)), float(1), float(0))));
+  };
+  material.positionNode = WASH ? pR.xyz.add(liftBy(pR.xyz, NRM.element(slot))) : pR.xyz;
   const strip = colOf.div(int(columns)), station = float(colOf.mod(int(columns))), armOf = ARM.element(colOf.div(int(2 * columns)));
   // along the arm in metres (each strip its own stretch of the picture), and the seconds since the water left
   const vAlong = varying(station.div(columns - 1).mul(max(armOf.x.sub(1), 0)).mul(armOf.y).add(float(strip).mul(37.3)));
   const vAge = varying(vR.w);
-  const vAmount = varying(pR.w);
-  // (a wash's point keeps its angle and its speed along the skin in place of a velocity)
-  const vSpeed = varying(WASH ? abs(vR.y) : length(vR.xyz));
+  // (a wash's point that has left the skin carries its water with the sign turned)
+  const vAmount = varying(WASH ? abs(pR.w) : pR.w);
+  const vFree = WASH ? varying(select(pR.w.lessThan(0), float(1), float(0))) : float(0);
+  // (a wash's point on the skin keeps its angle and its speed along the skin in place of a velocity)
+  const vSpeed = varying(WASH ? select(pR.w.lessThan(0), length(vR.xyz), abs(vR.y)) : length(vR.xyz));
   const vAbove = varying(pR.y.sub(seaAt(pR.xz)));
   const vWorld = varying(pR.xyz);
   // how far the key light comes from along the arm's side of the curtain (toward the next station: 1, from it: -1)
@@ -283,7 +344,8 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   const nextSlot = slot.add(select(station.lessThan(columns - 1.5), int(1), int(0)));
   const prevSlot = slot.sub(select(station.greaterThan(0.5), int(1), int(0)));
   const newer = head.sub(max(rankOf.sub(int(1)), int(0))).add(int(rows)).mod(int(rows)).mul(int(COLS)).add(colOf);
-  const drawn = max(max(pR.w, P.element(nextSlot).w), max(max(P.element(prevSlot).w, P.element(older).w), P.element(newer).w)).greaterThan(0.004);
+  const water = (slotNode) => (WASH ? abs(P.element(slotNode).w) : P.element(slotNode).w);
+  const drawn = max(max(water(slot), water(nextSlot)), max(max(water(prevSlot), water(older)), water(newer))).greaterThan(0.004);
   const whileDrawn = (node, otherwise) => Fn(() => { const r = float(otherwise).toVar(); If(drawn, () => { r.assign(node); }); return r; })();
   const vShade = varying(whileDrawn(shadeAt(U.flesh, pR.xyz, U.lightDir), 1));
   // ... and a curtain is a surface only while its rows and its streams cross: where the flesh slides along its own
@@ -322,6 +384,13 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   // metre and more instead of being cut off by the skin. (A wash lies on its own arm's skin, placed by that arm's own
   // joints: it is not asked; a bow rises beside the skin it climbs.)
   const vFlesh = WASH ? float(1) : varying(whileDrawn(fleshNear(U.flesh, pR.xyz, { arms: true }), 1000));
+  // (a wash: the film's own surface: on the skin, the skin's outward normal under it, as the kernel worked it out from
+  // the section (taken from the grid's facets the mirrored sky jumped from triangle to triangle, angular shards); off
+  // the skin, the facet of the falling sheet, either way round. And the way its water runs: toward the row that left
+  // before it)
+  const nR = WASH ? NRM.element(slot) : null;
+  const vN = WASH ? varying(select(nR.w.greaterThan(0.5), nR.xyz, normalize(cross(toNext, toOlder).add(vec3(0, 1e-6, 0))))) : null;
+  const vFlow = WASH ? varying(toOlder.div(max(length(toOlder), 1e-4))) : null;
   const nearFlesh = BOW ? [-0.25, 0.0] : [-0.2, 0.7];
   // the animal's lights at night (the sea's list of lit stretches)
   const vGlow = varying(whileDrawn(Fn(() => {
@@ -341,9 +410,120 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   // down to the mound it falls on, a wash down to the lee water it slides into)
   const aboveSea = BOW ? [-0.1, 0.2] : WASH ? [-0.05, 0.06] : [-0.3, 1.2];
   // (when it goes white: a pour leaves the flesh clear and breaks within its first metres; a bow's water is beaten
-  // white as the flank drives it up; a wash runs clear over the top and breaks as it nears the lee water)
-  const whiteAfter = BOW ? [0, 0.1] : WASH ? [0.12, 0.4] : [0.02, 0.25];
-  const shade = Fn(() => {
+  // white as the flank drives it up)
+  const whiteAfter = BOW ? [0, 0.1] : [0.02, 0.25];
+  // ---- the wash: a film of clear water on the skin, lace where it breaks -------------------------------------------
+  const frothMap = WASH ? texture(froth ?? falls) : null;
+  const drift = uniform(0);                   // metres of the wash's pattern carried off the top so far
+  const washShade = () => Fn(() => {
+    const age = vAge;
+    Discard(vAmount.lessThan(0.004));
+    const toEye = cameraPosition.sub(vWorld).toVar();
+    const V = toEye.div(max(length(toEye), 1e-3)).toVar();
+    // (nothing is worked out where the film is not drawn at all: under the lee water, a row spent or torn, a film on skin
+    // turned from the eye (drawn toward the eye, those fragments pass the depth test and were shaded in full for nothing)
+    // -- each of these makes the alpha below exactly 0)
+    const facingEye = dot(normalize(vN), V).toVar();
+    Discard(vAbove.lessThan(aboveSea[0]).or(vHeld.lessThan(0.35)).or(age.greaterThan(SECONDS * 0.95 + 0.19))
+      .or(facingEye.lessThan(-0.04).and(vFree.lessThan(1e-6))));
+    // The water's own coordinates: across its flow, metres along the arm; along it, the pattern carried off the top
+    // (the water that left `age` seconds ago keeps its place in it, so ripples and lace go with the water).
+    const q = vec2(vAlong, drift.sub(age.mul(FLOW))).toVar();
+    // Where the water runs out its edge is cut by a cloudy field carried with it, not by the stations; it comes over
+    // the top raggedly and its last water goes the same way.
+    const edge = frothMap.sample(q.div(vec2(4.3, 6))).a.toVar();
+    const wet = smoothstep(0.06, 0.32, vAmount.mul(1.6).sub(edge.sub(0.5).mul(0.9))).toVar();
+    const born = smoothstep(0, 0.1, age.add(edge.sub(0.5).mul(0.12)));
+    const ends = smoothstep(SECONDS * 0.7, SECONDS * 0.95, age.add(edge.sub(0.5).mul(SECONDS * 0.25))).oneMinus();
+    const lasts = born.mul(ends).mul(smoothstep(aboveSea[0], aboveSea[1], vAbove)).mul(smoothstep(0.35, 0.9, vHeld)).toVar();
+    // The film's surface: the skin's own slope under it, rippled by the running water, the ripples long along the flow,
+    // at two sizes: the flow's own swell and, finer and steeper, the water following the skin's bumps. (With the
+    // coarse ripples alone the film mirrored the sky as one smooth sheet, pale plastic over the skin at a low sun.)
+    // What a pixel cannot hold of them is roughness.
+    const n0 = normalize(vN).toVar();
+    const N0 = select(dot(n0, V).lessThan(0), n0.negate(), n0).toVar();
+    // (a film on a flank turned from the eye is behind the flesh: drawn toward the eye it would show along the top's
+    // outline, so it fades as its skin turns away)
+    lasts.mulAssign(mix(smoothstep(-0.04, 0.12, dot(n0, V)), float(1), vFree));
+    const Fw = vFlow.sub(N0.mul(dot(vFlow, N0))).toVar();
+    const F = Fw.div(max(length(Fw), 1e-4)).toVar();
+    const A = cross(N0, F).toVar();
+    // (from the froth's smooth cloudy field: its lumps and lace meet in creases, and the sky mirrored off creases drew
+    // thin angular lines like cracks over the film)
+    // (the coarse ones drawn out far along the flow: the water gathers in streams, whose curved backs catch the sky)
+    const rq = q.div(vec2(1.2, 8)).add(vec2(0.53, 0.21)).toVar(), fq = q.div(vec2(0.85, 1.6)).add(vec2(0.19, 0.67)).toVar();
+    const h0 = frothMap.sample(rq).a.toVar(), f0 = frothMap.sample(fq).a.toVar();
+    const height = K.ripple.mul(vSpeed.mul(0.002).add(0.006)).toVar();             // metres
+    const fine = K.ripple.mul(0.01);                                                 // metres: slopes of about 0.1-0.25
+    const seen = smoothstep(0.06, 0.015, max(length(dFdx(rq)), length(dFdy(rq)))).toVar();
+    const seenFine = smoothstep(0.06, 0.015, max(length(dFdx(fq)), length(dFdy(fq)))).toVar();
+    const sx = frothMap.sample(rq.add(vec2(0.015, 0))).a.sub(h0).div(0.015 * 1.2).mul(height).mul(seen)
+      .add(frothMap.sample(fq.add(vec2(0.015, 0))).a.sub(f0).div(0.015 * 0.85).mul(fine).mul(seenFine));
+    const sy = frothMap.sample(rq.add(vec2(0, 0.015))).a.sub(h0).div(0.015 * 8).mul(height).mul(seen)
+      .add(frothMap.sample(fq.add(vec2(0, 0.015))).a.sub(f0).div(0.015 * 1.6).mul(fine).mul(seenFine));
+    const N = normalize(N0.sub(A.mul(sx)).sub(F.mul(sy))).toVar();
+    const s2 = float(0.003).add(vSpeed.mul(0.0008)).add(height.mul(height).mul(60).mul(seen.oneMinus()))
+      .add(float(0.03).mul(K.ripple).mul(K.ripple).mul(seenFine.oneMinus())).toVar();
+    // What it mirrors: the sky, as the sea mirrors it (a ray mirrored down off the back sees the sea, dark), by the
+    // Fresnel factor of water; and the key light in glints (the sea's own facet law, on the film's few slopes).
+    const nv = clamp(dot(N, V), 0.02, 1).toVar();
+    const fresnel = float(0.02).add(pow(nv.oneMinus(), 5).mul(0.98)).toVar();
+    const R0 = reflect(V.negate(), N).toVar();
+    const mirrored = U.skyAt(normalize(vec3(R0.x, max(R0.y, 0.02), R0.z)), clamp(pow(s2.mul(2), 0.25), 0.04, 1))
+      .mul(smoothstep(-0.12, 0.04, R0.y).mul(0.85).add(0.15)).toVar();
+    const L = U.lightDir;
+    const E = vec3(U.lightColor).mul(smoothstep(-0.02, 0.06, L.y)).mul(vShade.mul(0.9).add(0.1)).toVar();
+    const VL = V.add(L).toVar();
+    const Hh = VL.div(max(length(VL), 1e-4)).toVar();
+    const nh = clamp(dot(N, Hh), 1e-3, 1).toVar(), nl = clamp(dot(N, L), 0, 1).toVar();
+    const tan2 = nh.mul(nh).oneMinus().div(nh.mul(nh));
+    const facets = exp(tan2.div(s2.mul(-2))).div(s2.mul(6.2831853).mul(nh.mul(nh).mul(nh).mul(nh)));
+    const fh = float(0.02).add(pow(sat(float(1).sub(dot(V, Hh))), 5).mul(0.98));
+    // (the key light's image in the film's ripples comes as sparkles: a few of its 4 cm cells at a time, redrawn as the
+    // sea's glints are; where a pixel holds many cells, their mean)
+    const gq = q.div(0.04).toVar(), gcell = floor(gq).toVar();
+    const roll = hash(uint(gcell.x.add(16384)), uint(gcell.y.add(65536).add(U.glintStep.mul(131)))).toVar();
+    const many = smoothstep(0.6, 2.5, max(length(dFdx(gq)), length(dFdy(gq))));
+    const sparkle = mix(select(roll.x.lessThan(0.12), roll.y.mul(2 / 0.12), float(0)), float(1), many);
+    const glint = E.mul(facets.mul(fh).div(nv.mul(4))).mul(smoothstep(0, 0.02, nl)).mul(sparkle).mul(K.glint).toVar();
+    // What comes through: the skin under the film, darker as wet skin is (`through` of its own light), or what is
+    // behind a free sheet, most of it; and a little light scattered in the water, more with the key light behind it.
+    const through = mix(K.through, float(0.88), vFree).toVar();
+    const mirrors = fresnel.mul(mix(K.sheen, float(1), vFree)).toVar();     // the share of the sky the film itself adds
+    const filmA = float(1).sub(mirrors.oneMinus().mul(through)).toVar();
+    const back = pow(sat(dot(V.negate(), L)), 5);
+    const body = vec3(U.scatterColor).mul(E.mul(back.mul(1.5).add(0.25))).add(vec3(U.skyIrradiance).mul(0.02)).div(Math.PI);
+    // (the skin under it is drawn wet and glossy by the animal's own material, which mirrors the sky already: the film
+    // adds a share of that mirror (`sheen`; drawn in full it laid a second, paler mirror over the skin as a patch with
+    // an outline), and what wet skin has not got: its ripples' glints, its lace)
+    const filmL = mirrored.mul(mirrors).add(glint).add(body.mul(mirrors.oneMinus()).mul(through.oneMinus())).toVar();
+    // Lace: the sea's own froth (its rafts of bubbles: a web of soft walls round dark holes, a sheet with holes where
+    // it is thick), carried with the water and drawn out along its flow: thin streaks of it in all running water (as in
+    // water running off a rock after a wave), more as it runs faster, as it spreads and thins with age, and where the
+    // water breaks: as it plunges into the lee water, where it runs thin and fast, as a free sheet falls.
+    // (in patches a metre or two across, cells half a metre to a metre and more: spread evenly as thin walls over all of
+    // it, the lace was a scatter of short white dashes like scratches)
+    const web = frothMap.sample(q.div(vec2(8.5, 12))).b.mul(0.62).add(frothMap.sample(q.div(vec2(17, 24)).add(0.41)).b.mul(0.38)).toVar();
+    const grain = frothMap.sample(q.div(vec2(2.2, 4))).r.toVar();
+    const patches = smoothstep(0.4, 0.75, frothMap.sample(q.div(vec2(11, 24)).add(0.77)).a);
+    const runs = float(0.36).add(smoothstep(2.5, 6.5, vSpeed).mul(0.16)).add(smoothstep(0.35, 1.2, age).mul(0.16)).mul(patches);
+    const breaks = max(max(max(smoothstep(0.5, 0.04, vAbove).mul(0.65), vFree.mul(smoothstep(0, 0.5, age).mul(0.45).add(0.3))),
+      smoothstep(3.5, 7.5, vSpeed).mul(sat(float(1.2).sub(vAmount))).mul(0.6)), runs).min(1).toVar();
+    // (its walls soft and wide enough to read as foam, not as scratches)
+    const line = mix(float(0.92), float(0.58), breaks);
+    const lace = smoothstep(line, line.add(0.11), web.add(grain.sub(0.5).mul(0.09))).mul(smoothstep(0.1, 0.35, breaks)).mul(K.lace).toVar();
+    // lit as the sea's white water is: the key light (at night the moon, raised with the sea's other white things), the
+    // sky, the animal's lights
+    const key = E.mul(mix(float(1), U.moonWhite, U.night));
+    const glow = vec3(U.glowColor).mul(vGlow.mul(U.glowScatter).mul(12));
+    const laceL = vec3(U.whiteColor).mul(grain.mul(0.35).add(0.75)).mul(key.mul(nl.mul(0.65).add(0.35)).add(vec3(U.skyIrradiance).mul(0.55)).add(glow)).div(Math.PI);
+    // (drawn over the skin: what the film and the lace send toward the eye, and how much of what is behind them they let
+    // through; blended as colour times alpha over the rest)
+    const cover = mix(filmA, float(0.92), lace).toVar();
+    const col = filmL.mul(lace.oneMinus()).add(laceL.mul(lace).mul(0.92)).div(max(cover, 1e-3));
+    return vec4(min(max(col, vec3(0)), vec3(3e4)), sat(cover.mul(wet).mul(lasts).mul(K.opacity)));
+  })();
+  const shade = WASH ? washShade() : Fn(() => {
     const age = vAge;
     // (no water between these points: nothing to work out)
     Discard(vAmount.lessThan(0.004));
@@ -375,8 +555,8 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     // ropes, fewer and thinner as it runs out. (`over`: the level the two-width field passes over a share q of its
     // area: the sum of two even fields weighted 0.62 and 0.38.)
     // (water torn along the arm keeps less of its width; a bow's water is beaten into streaks and clumps from the
-    // moment the flank drives it up, never a whole sheet; a wash runs off the back in rivulets with skin between them)
-    const share = sat(pow(left, 0.7).mul(1.15)).mul(vSlide.mul(-0.45).add(1)).mul(BOW ? 0.72 : WASH ? 0.55 : 1).toVar();
+    // moment the flank drives it up, never a whole sheet)
+    const share = sat(pow(left, 0.7).mul(1.15)).mul(vSlide.mul(-0.45).add(1)).mul(BOW ? 0.72 : 1).toVar();
     const q = share.oneMinus();
     const over = select(q.lessThan(0.306), sqrt(q.mul(0.4712)), select(q.lessThan(0.694), q.mul(0.62).add(0.19), float(1).sub(sqrt(q.oneMinus().mul(0.4712))))).toVar();
     // (a rope's edge is ragged along the burst's own clumps)
@@ -395,14 +575,13 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     // the sky it mirrors and the green of the light it passes.
     const white = smoothstep(whiteAfter[0], whiteAfter[1], age.add(fine.g.mul(0.1))).toVar();
     const lasts = smoothstep(SECONDS * 0.82, SECONDS * 0.98, age).oneMinus().mul(smoothstep(aboveSea[0], aboveSea[1], vAbove)).mul(smoothstep(0.35, 0.9, vHeld))
-      .mul(WASH ? float(1) : smoothstep(nearFlesh[0], nearFlesh[1], vFlesh));
-    // and round the ropes the fine spray they shed: a veil with no edge, thicker where the wide ropes are (none round
-    // a wash: water running over skin sheds no spray, and a veil would lie on the flank as a flat pale cover)
-    const veil = WASH ? float(0) : smoothstep(over.sub(0.55), over.add(0.1), wide).mul(sat(share.mul(5))).mul(smoothstep(0.1, 0.7, age)).mul(K.veil)
+      .mul(smoothstep(nearFlesh[0], nearFlesh[1], vFlesh));
+    // and round the ropes the fine spray they shed: a veil with no edge, thicker where the wide ropes are
+    const veil = smoothstep(over.sub(0.55), over.add(0.1), wide).mul(sat(share.mul(5))).mul(smoothstep(0.1, 0.7, age)).mul(K.veil)
       .mul(vSlide.mul(-0.6).add(1));
     const cover = max(max(body, torn.mul(0.9)), veil);
-    // (clear water is seen by what it mirrors and tints: a wash's thin film over the skin, less than a curtain's)
-    const alpha = mix(rope.mul(WASH ? 0.22 : 0.5), cover, white).mul(lasts).mul(K.opacity).toVar();
+    // (clear water is seen by what it mirrors and tints)
+    const alpha = mix(rope.mul(0.5), cover, white).mul(lasts).mul(K.opacity).toVar();
     // Lit as the sea's white water is, but upright: a curtain takes the key light slantwise (a third of it, more or
     // less by which way each rope's flank faces, and more through the water when the light is behind it) past the
     // arms above it, and half the sky; at night the moon as the sky shows it and the animal's own lights.
@@ -465,6 +644,7 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
       // (each wraps where every field read along it is a whole number of tiles on: the ropes' two readings, 41 and
       // 19 metres a tile along the fall and aslant by hundredths; the burst's 6.8 metres)
       scroll.value.set((scroll.value.x + step * CARRY) % 77900, (scroll.value.y + step * CARRY) % 6.8);
+      drift.value = (drift.value + step * FLOW) % WRAP;
       // a row is let go, and the next begins on the flesh
       if ((since += step) >= EVERY) { since %= EVERY; head.value = (head.value + 1) % rows; }
       // nothing has poured for a while (every row has run out): the curtains are neither stepped nor drawn
