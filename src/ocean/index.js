@@ -46,8 +46,9 @@
 //       the surface it wears a collar of piled water and foam, throws rings in the swell, a bow wave and a wake when it
 //       moves, and a heave of water and foam when it comes up or goes under; where an arm lies along the sea it bears
 //       on the water, which answers with a bow wave, a trough and a wake as it slides and closes over where it lay as
-//       it lifts out, piles against the flank it pushes in a mound that climbs the skin (the curtains' bow kind throws
-//       its water up the flank), throws the wind sea back off its weather flank (white where the run-up breaks) and
+//       it lifts out, piles against the flank it pushes in a mound that climbs the skin as high as the speed asks (the
+//       curtains' bow kind throws its water up the flank), runs back from the ends of the run that slides as the arms
+//       of the bow wave's V, throws the wind sea back off its weather flank (white where the run-up breaks) and
 //       lays it down in its lee, and washes over its back where a crest is higher than it (the curtains' wash kind
 //       runs that water off the lee side); the bottom of the depth layer rising under the water lifts it (the head
 //       breaking the surface). Its height, sway and foam are added to the open sea's.
@@ -515,6 +516,7 @@ export async function makeOcean(world, options = {}) {
         lies: new Float32Array(n), inSea: new Float32Array(n), liftAt: new Float32Array(n).fill(-1e9), closed: new Uint8Array(n).fill(1),
         gone: new Float32Array(n * 3),                     // where it lay (x, z) and its waterline's half-width then
         sea: new Float32Array(n * 3),                      // its velocity as the water it moves feels it (below)
+        vee: new Float32Array(2),                          // metres the ends of its run lying in the sea have gone fast
       };
     });
     // (the water a moving joint drives takes up a new speed within a tenth of a second and lets go of one over about
@@ -633,6 +635,24 @@ export async function makeOcean(world, options = {}) {
       // the flesh for the sea (flesh.js), once every arm is read; its wetness is the drips (the pours are the curtains');
       // its velocity as the water feels it
       stretches.push({ n, pts, radius: S.radius, vel: S.sea, wet: S.drip });
+      // The ends of its longest run lying in the sea (more level than it stands, its waterline on its flanks) and how far
+      // each has gone since it began to move fast (over 3 m/s; let go over half a second when it slows): where the bow
+      // wave it pushes ends, its crest runs back from the end as an arm of the bow wave's V, as long as the way the end
+      // has come (local.js `setVees`)
+      let runA = -1, runB = -1, runN = 0;
+      for (let k = 0, from = -1; k <= n; k++) {
+        const lies = k < n && S.lies[k] > 0.5 && dipped(k) > 0.03 && dipped(k) < 0.995;
+        if (lies && from < 0) from = k;
+        if (!lies && from >= 0) { if (k - from > runN) { runN = k - from; runA = from; runB = k - 1; } from = -1; }
+      }
+      for (let e = 0; e < 2; e++) {
+        const k = e ? runB : runA, inner = e ? Math.max(runA, runB - 1) : Math.min(runB, runA + 1);
+        const fast = k >= 0 && runN > 2 ? Math.hypot(S.sea[k * 3], S.sea[k * 3 + 2]) : 0;
+        S.vee[e] = fast > 3 ? Math.min(80, S.vee[e] + fast * dt) : S.vee[e] * Math.exp(-dt / 0.5);
+        if (fast <= 3 || S.vee[e] < 1 || inner === k) continue;
+        const ox = pts[k * 3] - pts[inner * 3], oz = pts[k * 3 + 2] - pts[inner * 3 + 2], ol = Math.hypot(ox, oz) || 1;
+        veeList.push({ x: pts[k * 3], z: pts[k * 3 + 2], vx: S.sea[k * 3], vz: S.sea[k * 3 + 2], ax: ox / ol, az: oz / ol, length: S.vee[e], radius: S.radius[k] });
+      }
       // the curtains: every joint's place, thickness, motion and wetness (sheets.js draws the water that falls from
       // the arm's flanks)
       if (emit && j < SHEET_ARMS) {
@@ -896,6 +916,8 @@ export async function makeOcean(world, options = {}) {
   const emitters = [];
   // what flesh.js is handed each frame: the arms' joints (armsOf) and the ground's lumps (lumpsOf)
   const fleshArms = [], fleshLumps = [];
+  // the ends of the runs of flesh lying in the sea that move fast: where a bow wave's V starts (armsOf, local.setVees)
+  const veeList = [];
   let groundLumps = [];
   let shedSources = null, glowSource = null;
   let layersLive = false, lastT = null;
@@ -941,11 +963,13 @@ export async function makeOcean(world, options = {}) {
       emitters.length = 0;
       fleshArms.length = 0;
       fleshLumps.length = 0;
+      veeList.length = 0;
       for (const collect of bodySources) collect(bodyList, tick, emitters);
       for (const lumps of groundLumps) lumps(fleshLumps);
       flesh.set(fleshArms, fleshLumps);
       if (bodyList.length > MAX_BODIES) bodyList.sort((a, b) => b.radius - a.radius);
       local.setBodies(bodyList);
+      local.setVees(veeList);
       local.update(renderer, tick);
       // the spray: what the bodies pour and throw, the ground that sheds, the sea closing over what has gone under;
       // and the curtains that fall from the arms

@@ -487,6 +487,8 @@ export function makeSurface(world, { N, cascades, U, opts, layers = {}, burst = 
     if (opts.debug === 'held') return vec4(vec3(held.negate().mul(0.8)), 1);
     if (opts.debug === 'level') return vec4(sin(v.level.mul(2.1)).mul(0.4).add(0.5), sin(v.level.mul(1.3).add(1)).mul(0.4).add(0.5), v.morph, 1);
     if (opts.debug === 'height') return vec4(vec3(P.y.mul(0.5).add(0.5)), 1);
+    // (the local layer's own height at this point, grey +-4 m: what the bodies in the sea add, without the open sea)
+    if (opts.debug === 'local' && local) return vec4(vec3(localAt(rest).y.mul(0.125).add(0.5)), 1);
     if (opts.debug === 'sunlit') return vec4(vec3(v.sunlit), 1);
 
     // ---- reflection of the sky

@@ -9,6 +9,8 @@
 //   local.origin, .span    uniforms: the window's lowest corner (x, z) and its width, metres
 //   local.setBodies(list)  the bodies crossing the surface now, at most MAX_BODIES: [{ x, z, radius, along: [x, z],
 //                          stretch, velocity: [x, y, z], swell, collar, foam }] (see bodyParams below)
+//   local.setVees(list)    the ends of runs of flesh lying in the sea that move fast, at most MAX_VEES: [{ x, z, vx, vz,
+//                          ax, az, length, radius }] (where a bow wave's V starts: see setVees below)
 //   local.stir(spec)       the water disturbed once along a stretch (a point when b is absent), at most MAX_STIRS alive:
 //                            { a: [x, z], b: [x, z],
 //                              push: { height, radius, rim, foam },   a hollow (height < 0) or a heap pushed into the
@@ -56,11 +58,13 @@
 //     through it raises a bow wave that runs ahead and parts and leaves a trough and a wake, and flesh that lifts out
 //     lets the water close over where it lay. Beside it (drawn into the result): the wind sea is thrown back off its
 //     weather flank, where the run-up breaks white, and laid down in its lee; while it slides, the water piles against
-//     the flank it pushes in a mound that climbs the skin, white along its crest, and falls away from the other, white
-//     where it falls in, and that white is left behind as its wake; when the flesh slows, the water the mound held up
-//     is let go into the layer's own waves, so it runs out ahead as a wave instead of vanishing; under it the surface
-//     is drawn as the open sea stands there (the run-up of the wind sea higher near its weather edge), so a crest
-//     higher than its back washes over it, and pours off its lee side white;
+//     the flank it pushes in a mound that climbs the skin as high as its speed asks (up to its top), glassy on its face
+//     and white along its crest, and falls away from the other, white where it falls in, and that white is left
+//     behind as its wake; from the ends of the run that slides, the bow wave's crest runs back as the arms of a V;
+//     when the flesh slows, the water the mound held up is let go into the layer's own waves, so it runs out ahead as
+//     a wave instead of vanishing; under it the surface is drawn as the open sea stands there (the run-up of the wind
+//     sea higher near its weather edge), so a crest higher than its back washes over it, and pours off its lee side
+//     white;
 //   - water that has steepened past breaking turns white, as does water the spray falls into;
 //   - over dry rock the water is held still, over shallow rock the waves are absorbed; round the animal's skin where it
 //     stands out of the sea they are taken out over a few metres (its flanks are steep: cell by cell, a wave meeting
@@ -72,6 +76,7 @@ import { SUCKERS, BACK } from './flesh.js';
 
 export const MAX_BODIES = 16;
 export const MAX_STIRS = 20;        // (an arm lying down is closed over stretch after stretch: a dozen and more at once)
+export const MAX_VEES = 8;          // ends of runs of flesh lying in the sea that move fast (two an arm)
 const G = 9.81;
 const FXP = 1e5;                  // the deposit's fixed point: foam cover per unit
 
@@ -97,6 +102,11 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
   const stirCount = uniform(0, 'int');
   const stirData = Array.from({ length: MAX_STIRS * 5 }, () => new THREE.Vector4());
   const stirs = uniformArray(stirData, 'vec4');
+  // the ends of runs of flesh lying in the sea that move fast, two vectors each: (x, z of the end's middle line, its
+  // velocity x, z), (its axis outward x, z, the way it has come since it began to move fast (m), its radius)
+  const veeCount = uniform(0, 'int');
+  const veeData = Array.from({ length: MAX_VEES * 2 }, () => new THREE.Vector4());
+  const vees = uniformArray(veeData, 'vec4');
   // the look: how strongly each source acts (tune with .value)
   const K = {
     move: uniform(0.35),          // the moving footprint's push, a share of the water it moves
@@ -121,8 +131,13 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     shelter: uniform(0.65),       // the share of the wind sea laid down in its lee
     // while it slides across its own line: water piled against the flank it pushes (a blunt body's bow: nearly the
     // whole head) and drawn down along the other, as shares of the head its speed across gives (v^2 / 2g); the share
-    // of the mound's water handed to the waves when it falls (the flesh slowing or stopping)
-    pile: uniform(0.8), trough: uniform(0.45), shed: uniform(1),
+    // of the mound's water handed to the waves when it falls (the flesh slowing or stopping: a mound of 4.5 m handed
+    // over whole raised steep waves metres high round the arm after every slide, which broke white all over the ground
+    // it had swept)
+    pile: uniform(0.9), trough: uniform(0.45), shed: uniform(0.6),
+    // how far over the flank's top the piled water may climb (metres; more goes over the back or is thrown up), and the
+    // highest it stands
+    overTop: uniform(0.4), bowMost: uniform(4.5),
     foamLife: uniform(5.0),       // seconds for foam to fall to 1 / e
     shoreAbsorb: uniform(2.5),    // per second, over bed at the surface
     // per second on the longest waves, growing with the fourth power of the wave number: the shortest waves the
@@ -287,8 +302,9 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     // wind sea's run-up over its back there; and the water standing over its back here, metres)
     const under = float(0).toVar(), runUp = float(0).toVar(), overBack = float(0).toVar();
     const calm = float(0).toVar(), hullMask = float(0).toVar();
-    // the bow's mound drawn here (metres), and the height of the mound against the flank here now and last step
-    const bow = float(0).toVar(), riseNow = float(0).toVar(), riseWas = bowPrev.element(id).toVar();
+    // the bow's mound drawn here (metres), and the height of the mound against the flank here now and last step; the
+    // crests of the bow wave's V drawn here (metres)
+    const bow = float(0).toVar(), riseNow = float(0).toVar(), riseWas = bowPrev.element(id).toVar(), vee = float(0).toVar();
     if (flesh) {
       // the swell's level here (bed.level: the long bands' height, here read band by band) and the wind sea's own
       // height (the waves a few to thirty metres long)
@@ -397,35 +413,47 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
         // white: that white stays where it was made, and is the wake
         const vAcross = dot(nVel.xz, n).toVar();                             // > 0: it moves toward here
         const w = nHalf.mul(0.45).add(2.5).toVar();
-        const head = min(vAcross.mul(vAcross).div(2 * G), min(nR.mul(0.5), 3.5)).mul(nIn).toVar();
+        // the head its speed across gives (v^2 / 2g); the trough behind it is held to half the radius and 3.5 m
+        const speedHead = vAcross.mul(vAcross).div(2 * G).toVar();
+        const head = min(speedHead, min(nR.mul(0.5), 3.5)).mul(nIn).toVar();
         const behind = exp(gap.div(w.mul(1.3)).mul(gap.div(w.mul(1.3))).negate()).toVar();
-        // The bow: a mound of water pushed along by the flank. It rises from the sea ahead of it over a few of its own
-        // heights to a rounded crest against the skin, where it meets the skin level (the water climbs it rather than
-        // meeting it in a ridge), so its waterline on the skin is raised by its height. Under the flesh's edge it is
-        // carried on at that height (hidden in the flesh), so the surface meets the skin at the mound's top, not at the
-        // open sea's level a cell further in.
-        const rise = head.mul(K.pile).toVar();
-        const front = rise.add(1.5).toVar();
+        // The bow: a mound of water pushed along by the flank. The water the flank meets climbs it as high as that head
+        // (`pile` of it: a blunt hull or a whale pushed through the water heaps it about that high against its bow), up to
+        // the flank's own top and a little over (`overTop`; more than that goes over the back, or is thrown up as spray:
+        // sheets.js 'bow', spray.js 'plough'), at most `bowMost`. It rises from the sea ahead of it, steeper the higher it
+        // stands (a bow wave's face steepens as it grows), to a rounded crest against the skin, where it meets the skin
+        // level (the water climbs it rather than meeting it in a ridge), so its waterline on the skin is raised by its
+        // height. Under the flesh's edge it is carried on at that height (hidden in the flesh), so the surface meets the
+        // skin at the mound's top, not at the open sea's level a cell further in.
+        const top = nMid.y.add(nR.mul(BACK)).sub(level).toVar();
+        const rise = min(speedHead.mul(K.pile), clamp(top.add(K.overTop), 0.3, K.bowMost)).mul(nIn).toVar();
+        const front = max(rise.mul(0.7).add(1.5), cell * 1.2).toVar();
         const g = gap.div(front).toVar();
         // (under the flesh's edge the mound is carried on only as far in as the water climbs the flank, about its own
         // height and a metre from the waterline: carried on across the flesh it stood over a back lower than itself, and
         // the arm's pushed half went under a wall of water at its middle line)
         const upSkin = smoothstep(rise.add(1).negate(), float(-0.2), nGap).toVar();
         const mound = g.add(1).mul(exp(g.negate())).mul(smoothstep(2.5, 4, g).oneMinus()).mul(upSkin).toVar();
-        bow.assign(select(vAcross.greaterThan(0), rise.mul(mound), float(0)));
+        const pushed = select(vAcross.greaterThan(0), float(1), float(0)).toVar();
+        bow.assign(rise.mul(mound).mul(pushed));
         // What the mound held up and no longer holds goes into the water itself and runs out as a wave rather than
-        // vanishing: the fall of its height against the flank (the flesh slowing, stopping or turning back), in its
-        // shape here, out from under the flesh. (Not what a cell leaves of it as the flank slides on: the mound goes
-        // with the flank, and let go cell by cell it left a ridge of water along the flesh's whole path.)
-        riseNow.assign(select(vAcross.greaterThan(0), rise, float(0)));
+        // vanishing: a share (`shed`) of the fall of its height against the flank (the flesh slowing, stopping or turning
+        // back), in its shape here, out from under the flesh. (Not what a cell leaves of it as the flank slides on: the
+        // mound goes with the flank, and let go cell by cell it left a ridge of water along the flesh's whole path.)
+        riseNow.assign(rise.mul(pushed));
         eta.addAssign(max(riseWas.sub(riseNow), 0).mul(mound).mul(K.shed).mul(float(1).sub(under)));
         collarH.addAssign(select(vAcross.greaterThan(0), bow, head.mul(K.trough).mul(behind).mul(smoothstep(-0.5, 0.5, nGap)).negate()));
         // White along its crest, where it climbs the skin and breaks (within about half its width of the skin), the more
-        // the faster; down its face only when the flesh is fast enough for the mound to spill. The rest of its face is
-        // dark water rising toward the flank.
+        // the faster; over 8 m/s the crest spills and white runs down the face in streaks, the way the water falls off
+        // it. The rest of its face is dark glassy water rising toward the flank: the small waves are laid down on it
+        // (`lying` x, as in a lee), so it mirrors the sky as one smooth slope and shows as a shape from afar.
         const crest = exp(g.mul(-2.2)).mul(upSkin).mul(nIn).toVar();
-        collarF.addAssign(sat(vAcross.sub(2).div(4)).mul(crest).mul(0.95).add(sat(vAcross.sub(6).div(6)).mul(mound).mul(nIn).mul(0.45)));
-        fo.addAssign(sat(vAcross.sub(2).div(5)).mul(crest).add(sat(vAcross.negate().sub(1.5).div(4)).mul(behind).mul(nIn)).mul(dt).mul(2.5));
+        const along = dot(p, vec2(n.y.negate(), n.x));
+        const streaks = smoothstep(0.45, 0.85, sin(along.mul(0.83).add(clock.mul(0.9))).mul(0.35).add(sin(along.mul(1.31).sub(clock.mul(1.7))).mul(0.25)).add(0.5));
+        const spill = sat(vAcross.sub(8).div(8)).mul(mound).mul(nIn).mul(streaks).toVar();
+        collarF.addAssign(sat(vAcross.sub(2).div(4)).mul(crest).mul(0.95).add(spill.mul(0.55)));
+        fo.addAssign(sat(vAcross.sub(2).div(5)).mul(crest).add(sat(vAcross.negate().sub(1.5).div(4)).mul(behind).mul(nIn)).add(spill.mul(0.3)).mul(dt).mul(2.5));
+        calm.assign(max(calm, smoothstep(0.3, 1.2, rise).mul(mound).mul(pushed).mul(crest.oneMinus()).mul(0.9)));
         // water poured off its back on this side (a crest that washed over it: the sea here standing higher than its
         // back does near this edge) lands here, white
         const shoulder = nMid.y.add(sqrt(max(nR.mul(nR).sub(nHalf.mul(nHalf).mul(0.64)), 0)));
@@ -434,6 +462,44 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
         collarF.addAssign(pour.mul(0.8));
         fo.addAssign(pour.mul(dt).mul(3));
       });
+      // The V of the bow wave. Where the mound a flank pushes ends (an end of the run lying in the sea), its crest runs
+      // back from the end at the angle a moving body's waves spread at (the Kelvin angle, 19.5 degrees, narrower as the
+      // end's speed outruns what its own size carries: about 0.25 over its Froude number, as fast hulls' wakes are), a
+      // low ridge breaking white near the end and fading along it, as long as the way the end has come since it began
+      // to move fast. Outside the run only when it moves across its own line (behind a flank pushed broadside its waves
+      // are the trough's and the wake's), on both sides when it moves along it, as a bow does. Steady with the end, as a
+      // ship's V stands with the ship; its white is left behind on the water as it goes.
+      const veeWhite = float(0).toVar();
+      Loop({ start: int(0), end: veeCount, type: 'int', condition: '<', name: 'e' }, ({ e }) => {
+        const A = vees.element(e.mul(2)).toVar(), B = vees.element(e.mul(2).add(1)).toVar();
+        const speed = max(length(A.zw), 1e-3).toVar();
+        const m = A.zw.div(speed).toVar(), s = vec2(m.y.negate(), m.x).toVar();
+        const q = p.sub(A.xy.add(B.xy.mul(B.w.mul(0.8)))).toVar();       // from the end of its waterline
+        If(dot(q, q).lessThan(B.z.add(14).mul(B.z.add(14))), () => {
+          const half = clamp(float(0.25).div(speed.div(sqrt(B.w.mul(2 * G)))), 0.18, 0.34).toVar();
+          const broad = abs(m.x.mul(B.y).sub(m.y.mul(B.x))).toVar();     // 1 moving across its own line, 0 along it
+          const high = min(speed.mul(speed).div(2 * G).mul(0.3), 1.6).toVar();
+          const reach = B.z.div(cos(half)).toVar();
+          for (const side of [-1, 1]) {
+            const d = m.mul(cos(half)).negate().add(s.mul(sin(half).mul(side))).toVar();
+            const keep = sat(float(1).add(dot(s.mul(side), B.xy).mul(broad).mul(2)));
+            const along = dot(q, d).toVar();
+            const off = length(q.sub(d.mul(along))).toVar();
+            // (never narrower than the layer's cells carry: a crest under a cell wide drew as a jagged line)
+            const wide = max(along.mul(0.05).add(1.2), cell * 1.2);
+            const line = exp(off.div(wide).mul(off.div(wide)).negate()).mul(smoothstep(-2, 2, along)).mul(smoothstep(reach, reach.mul(0.7), along)).mul(keep).toVar();
+            // (lower as it spreads, as a wave's energy spreads along its crest)
+            vee.assign(max(vee, line.mul(high).div(sqrt(max(along, 0).div(12).add(1)))));
+            // (its crest breaks white all along it, most near the end; drawn as it is now, so it stays a line)
+            veeWhite.assign(max(veeWhite, line.mul(sat(speed.sub(4).div(5))).mul(exp(max(along, 0).div(40).negate()).mul(0.45).add(0.55))));
+          }
+        });
+      });
+      const open = smoothstep(-0.5, 0.5, nGap).toVar();
+      vee.mulAssign(open);
+      collarH.addAssign(vee);
+      collarF.addAssign(veeWhite.mul(open));
+      fo.addAssign(veeWhite.mul(open).mul(dt).mul(0.4));
       // under the flesh the surface is drawn as the open sea stands there (with the run-up over its back), without the
       // hollow its pressure holds in the water (drawn into the result): where the flesh stands out of the water that
       // surface is inside it, and where a crest is higher than its back the crest is drawn over it (surface.js shows
@@ -442,8 +508,9 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     }
     bowPrev.element(id).assign(riseNow);
     // water steepened past breaking turns white, but not the water held down under flesh lying in the sea or its slope
-    // at its waterline
-    fo.addAssign(sat(steep.sub(K.breakSlope).mul(5)).mul(dt).mul(K.breakFoam).mul(float(1).sub(hullMask.mul(0.9))));
+    // at its waterline, nor the bow's mound and its V drawn into the result (each draws its own white, on its crest:
+    // read as a breaking face, a mound standing steep against a fast flank whitened all the ground it swept)
+    fo.addAssign(sat(steep.sub(K.breakSlope).mul(5)).mul(dt).mul(K.breakFoam).mul(float(1).sub(hullMask.mul(0.9))).mul(sat(bow.add(vee).mul(1.5)).oneMinus()));
     if (flesh) textureStore(lyingTex, uvec2(ix, iz), vec4(calm, under, overBack, hullMask));
 
     // stirs: the push (once), the white on the crests that run out from it, the sea closing over a body
@@ -584,7 +651,10 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
     stirData[i * 5 + 3].set(radius, frontAt, front, s.seed);
   };
   const api = {
-    N, cell, span, texture: out, lying: lyingTex, origin, spanU, K, bodyCount,
+    N, cell, span, texture: out, lying: lyingTex, origin, spanU, K, bodyCount, veeCount, veeData,
+    // (the layer's own buffers, for reading back what it holds: the water, what is drawn straight into the result, the
+    // bow's height against the flank)
+    buffers: { wave, extra, bowPrev },
     // world (x, z) -> is it inside the window, and how far from its rim (metres)
     inside(x, z) { const u = x - origin.value.x, v = z - origin.value.y; return Math.min(u, v, span - u, span - v); },
     setBodies(list) {
@@ -596,6 +666,17 @@ export function makeLocal(world, { N = 512, cell = 1.5, centre = [0, 0], U, bed,
         bodyData[i * 3 + 2].set(b.velocity?.[1] ?? 0, b.swell ?? 0, b.collar ?? 0, b.foam ?? 0);
       }
       bodyCount.value = n;
+    },
+    // the ends of runs of flesh lying in the sea that move fast, at most MAX_VEES (the fastest kept): [{ x, z (the end's
+    // middle line), vx, vz (its velocity, level), ax, az (its axis outward from the run, level, unit), length (metres
+    // it has come since it began to move fast), radius }]
+    setVees(list) {
+      const kept = list.length > MAX_VEES ? [...list].sort((a, b) => Math.hypot(b.vx, b.vz) - Math.hypot(a.vx, a.vz)).slice(0, MAX_VEES) : list;
+      kept.forEach((v, i) => {
+        veeData[i * 2].set(v.x, v.z, v.vx, v.vz);
+        veeData[i * 2 + 1].set(v.ax, v.az, v.length, v.radius);
+      });
+      veeCount.value = kept.length;
     },
     stir({ a, b = a, push = null, crest = 0, life = 9, speed = 5.2, sharpen = 1, close = null }) {
       const size = Math.max(push?.radius ?? 0, close?.radius ?? 0);

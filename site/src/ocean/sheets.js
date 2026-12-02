@@ -24,9 +24,11 @@
 // arms it thins out instead of being cut off by the skin.
 // The bow (kind 'bow'): where flesh lying in the sea moves across its own line, the water it meets is driven up its
 // flank and thrown forward, as off the bow of a blunt hull: each station on the flank it moves toward lets go of a
-// point at the waterline (on the bow's mound, local.js) with the flesh's speed across, a little more, and as fast
-// upward as the water climbs (its height a share of v^2 / 2g); the points rise beside the skin, fall forward onto the
-// mound, and the sheet they make is white water almost at once. Every row lasts two seconds.
+// point at the waterline, on the top of the bow's mound (local.js), with the flesh's speed across, a little more, and
+// upward with what is left of the head the speed gives once the mound has climbed (so the spray stands as high over the
+// sea as v^2 / 2g asks); the points rise beside the skin and fall forward onto the mound, white water from the moment
+// they leave it, torn into clumps within a metre or two, and drawn only where they stand clear of the skin. Every row
+// lasts two seconds.
 // The wash (kind 'wash'): where a crest stands over the back of flesh lying in the sea (the local layer's `lying` z),
 // the water runs over the top and down the lee side (the side the wind sea runs toward) as a thin film on the skin:
 // each station on the lee flank lets go of a point just past the top, which slides down the skin, held on it and
@@ -93,9 +95,9 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     thin: uniform(1.5),            // how fast a curtain thins as it falls (its water over 1 + this times the seconds squared)
     veil: uniform(0.22),           // how thick the fine spray round a curtain's ropes is
     opacity: uniform(WASH ? 1 : 0.85),
-    // the bow: how high the water climbs the flank, a share of the head its speed across gives (v^2 / 2g); how much
-    // faster than the flesh it is thrown forward, a share of that speed
-    climb: uniform(0.75), kick: uniform(0.22),
+    // the bow: how high over the sea the water is thrown, a share of the head its speed across gives (v^2 / 2g); how
+    // much faster than the flesh it is thrown forward, a share of that speed
+    climb: uniform(1), kick: uniform(0.22),
     // the wash: how fast the water runs off the top (m/s), and how fast the skin's friction slows it (per second);
     // how much harder than a lone drop a film keeps to the skin's curve (it leaves the skin where its speed squared
     // passes this times the curve's radius times the share of gravity pressing it on)
@@ -142,24 +144,32 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     const across = cross(t, down).toVar();
     const vf = mix(B1.xyz, B2.xyz, f).toVar();
     const real = select(n.greaterThan(1.5), float(1), float(0));
-    // (a bow and a wash: the flank on this station's side (level, out from the middle line), the sea's level beside it,
-    // and where the water meets that flank: its distance out from the middle line; and how far the flesh lies in the
-    // sea here, more level than it stands and crossing the sea's surface, its waterline on its flank, not under it or
-    // over its top)
-    let outL, sea, reach, lying;
+    // (a bow and a wash: the flank on this station's side (level, out from the middle line), the sea's level beside it
+    // (the water the bodies pile there included: `piled`), and where the water meets that flank: its distance out from
+    // the middle line; and how far the flesh lies in the sea here, more level than it stands and crossing the open
+    // sea's surface, its waterline on its flank, not under it or over its top)
+    let outL, sea, piled, reach, lying;
     if (BOW || WASH) {
       outL = vec3(across.x, 0, across.z).mul(side).div(max(length(across.xz), 1e-3)).toVar();
-      sea = seaAt(middle.xz.add(outL.xz.mul(radius))).toVar();
+      const beside = middle.xz.add(outL.xz.mul(radius)).toVar();
+      const open = bed.level(beside).toVar();
+      piled = (local ? local.at(beside).y : float(0)).toVar();
+      sea = open.add(piled).toVar();
       const dy = sea.sub(middle.y).toVar();
       reach = sqrt(max(radius.mul(radius).sub(dy.mul(dy)), 0)).toVar();
-      lying = smoothstep(0.6, 0.85, level).mul(sat(radius.mul(0.85).sub(abs(dy)).div(max(radius.mul(0.25), 0.2)))).mul(smoothstep(0.8, 2.0, radius)).mul(real).toVar();
+      // (measured to the open sea: a bow's own mound climbing the flank does not lift the flesh out of the sea)
+      const dy0 = open.sub(middle.y);
+      lying = smoothstep(0.6, 0.85, level).mul(sat(radius.mul(0.85).sub(abs(dy0)).div(max(radius.mul(0.25), 0.2)))).mul(smoothstep(0.8, 2.0, radius)).mul(real).toVar();
     }
     if (BOW) {
-      // The flesh's speed across its line toward this flank: the water it meets climbs the flank as high as the speed
-      // asks (a share of v^2 / 2g, no higher than the flesh itself), and is thrown forward a little faster than the
-      // flesh goes, so it rises beside the skin and falls ahead of it onto the mound.
+      // The flesh's speed across its line toward this flank: the water it meets is thrown up off the top of the mound it
+      // has climbed (local.js) with what is left of the head the speed gives (`climb` of v^2 / 2g, less the mound's
+      // height: so the spray stands as high over the sea as the speed asks, however much of it the mound took), at
+      // least a quarter of it (the crest is thrown up as it breaks), no higher than 1.2 radii and 8 m; and forward a
+      // little faster than the flesh goes, so it rises beside the skin and falls ahead of it onto the mound.
       const speed = max(dot(vf.xz, outL.xz), 0).toVar();
-      const high = min(speed.mul(speed).mul(K.climb).div(2 * G), min(radius.mul(0.9), 6));
+      const speedHead = speed.mul(speed).div(2 * G).toVar();
+      const high = min(max(speedHead.mul(K.climb).sub(max(piled, 0)), speedHead.mul(0.25)), min(radius.mul(1.2), 8));
       const lip = vec3(middle.x.add(outL.x.mul(reach.add(0.25))), sea.add(0.05), middle.z.add(outL.z.mul(reach.add(0.25)))).toVar();
       const amount = sat(speed.sub(1.5).div(3)).mul(lying).toVar();
       const fold = sin(c.mul(0.73).add(clock.mul(2.3)).add(float(arm).mul(1.7))).mul(0.5);
@@ -370,8 +380,12 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   // curtain is drawn where its streams run down more steeply than about half (27-44 degrees and more). (A bow's water
   // rises before it falls, thrown up by the flank; a wash's runs down the skin: both are sheets all the way.)
   const falling = BOW || WASH ? float(1) : smoothstep(0.45, 0.7, toOlder.y.negate().div(max(length(toOlder), 1e-4)));
-  const vHeld = varying(smoothstep(3, 7, length(toOlder)).oneMinus()
-    .mul(smoothstep(max(spacing.mul(2), 9), max(spacing.mul(3.6), 16), length(toNext)).oneMinus())
+  // (a bow's water is thrown up hard and tears into spray within a metre or two of travel: its rows torn apart over 1.5
+  // to 3 m, its stations over 1.6 to 2.6 times their spacing, never the waterfall's 3-7 and 9-16 m: drawn that far apart
+  // it hung beside the flank as large flat panes of clear film with straight edges)
+  const tear = BOW ? [1.5, 3, 1.6, 2.6, 4, 7] : [3, 7, 2, 3.6, 9, 16];
+  const vHeld = varying(smoothstep(tear[0], tear[1], length(toOlder)).oneMinus()
+    .mul(smoothstep(max(spacing.mul(tear[2]), tear[4]), max(spacing.mul(tear[3]), tear[5]), length(toNext)).oneMinus())
     .mul(max(smoothstep(0.25, 0.55, crossing), streamsDown))
     .mul(smoothstep(clear[0], clear[1], length(toOlder)))
     .mul(falling));
@@ -383,7 +397,26 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   // curtain meets flesh (its own arm where it leaves it, or another it falls past) it thins out over the last half
   // metre and more instead of being cut off by the skin. (A wash lies on its own arm's skin, placed by that arm's own
   // joints: it is not asked; a bow rises beside the skin it climbs.)
-  const vFlesh = WASH ? float(1) : varying(whileDrawn(fleshNear(U.flesh, pR.xyz, { arms: true }), 1000));
+  // (A bow's water is also measured to its own arm's section at its station, worked out from the arm's own joints as
+  // the kernel works it out: its distance from the middle line there, less the radius. The flesh list's capsules stand
+  // up to metres off the skin where the list is coarse (the light tier), and the water skimming up the flank was drawn
+  // on the skin there as round white patches.)
+  const sectionGap = (col, p) => {
+    const arm = col.div(int(2 * columns)).toVar(), c = float(col.mod(int(columns)));
+    const n = ARM.element(arm).x.toVar();
+    const s = c.div(columns - 1).mul(max(n.sub(1), 0)).toVar();
+    const k = clamp(floor(s), 0, max(n.sub(2), 0)).toVar(), f = s.sub(k).toVar();
+    const base = arm.mul(int(SHEET_JOINTS));
+    const at = (i) => JA.element(base.add(int(clamp(i, 0, max(n.sub(1), 0)))));
+    const A0 = at(k.sub(1)).toVar(), A1 = at(k).toVar(), A2 = at(k.add(1)).toVar(), A3 = at(k.add(2)).toVar();
+    const c1 = A2.xyz.sub(A0.xyz), c2 = A0.xyz.mul(2).sub(A1.xyz.mul(5)).add(A2.xyz.mul(4)).sub(A3.xyz), c3 = A1.xyz.mul(3).sub(A0.xyz).sub(A2.xyz.mul(3)).add(A3.xyz);
+    const middle = A1.xyz.mul(2).add(c1.mul(f)).add(c2.mul(f.mul(f))).add(c3.mul(f.mul(f).mul(f))).mul(0.5).toVar();
+    const along = c1.add(c2.mul(f.mul(2))).add(c3.mul(f.mul(f).mul(3)));
+    const t = along.div(max(length(along), 1e-4)).toVar();
+    const w = p.sub(middle).toVar();
+    return length(w.sub(t.mul(dot(w, t)))).sub(mix(A1.w, A2.w, f));
+  };
+  const vFlesh = WASH ? float(1) : varying(whileDrawn(BOW ? min(fleshNear(U.flesh, pR.xyz, { arms: true }), sectionGap(colOf, pR.xyz)) : fleshNear(U.flesh, pR.xyz, { arms: true }), 1000));
   // (a wash: the film's own surface: on the skin, the skin's outward normal under it, as the kernel worked it out from
   // the section (taken from the grid's facets the mirrored sky jumped from triangle to triangle, angular shards); off
   // the skin, the facet of the falling sheet, either way round. And the way its water runs: toward the row that left
@@ -391,7 +424,9 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   const nR = WASH ? NRM.element(slot) : null;
   const vN = WASH ? varying(select(nR.w.greaterThan(0.5), nR.xyz, normalize(cross(toNext, toOlder).add(vec3(0, 1e-6, 0))))) : null;
   const vFlow = WASH ? varying(toOlder.div(max(length(toOlder), 1e-4))) : null;
-  const nearFlesh = BOW ? [-0.25, 0.0] : [-0.2, 0.7];
+  // (a bow's water is drawn only where it stands clear of the skin, from 0.6 m off it: drawn white on the skin as it
+  // climbed, it lay there as round white patches and strokes)
+  const nearFlesh = BOW ? [0.6, 1.8] : [-0.2, 0.7];
   // the animal's lights at night (the sea's list of lit stretches)
   const vGlow = varying(whileDrawn(Fn(() => {
     const sum = float(0).toVar();
@@ -410,8 +445,9 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
   // down to the mound it falls on, a wash down to the lee water it slides into)
   const aboveSea = BOW ? [-0.1, 0.2] : WASH ? [-0.05, 0.06] : [-0.3, 1.2];
   // (when it goes white: a pour leaves the flesh clear and breaks within its first metres; a bow's water is beaten
-  // white as the flank drives it up)
-  const whiteAfter = BOW ? [0, 0.1] : [0.02, 0.25];
+  // white as the flank drives it up, from the moment it leaves the mound: drawn clear for its first tenth of a second
+  // it read as panes of film)
+  const whiteAfter = BOW ? [-0.1, -0.05] : [0.02, 0.25];
   // ---- the wash: a film of clear water on the skin, lace where it breaks -------------------------------------------
   const frothMap = WASH ? texture(froth ?? falls) : null;
   const drift = uniform(0);                   // metres of the wash's pattern carried off the top so far
@@ -576,9 +612,10 @@ export function makeSheets(world, { columns = 84, rows = 48, U, bed, local, fall
     const white = smoothstep(whiteAfter[0], whiteAfter[1], age.add(fine.g.mul(0.1))).toVar();
     const lasts = smoothstep(SECONDS * 0.82, SECONDS * 0.98, age).oneMinus().mul(smoothstep(aboveSea[0], aboveSea[1], vAbove)).mul(smoothstep(0.35, 0.9, vHeld))
       .mul(smoothstep(nearFlesh[0], nearFlesh[1], vFlesh));
-    // and round the ropes the fine spray they shed: a veil with no edge, thicker where the wide ropes are
+    // and round the ropes the fine spray they shed: a veil with no edge, thicker where the wide ropes are (none round a
+    // bow's: its water is torn into clumps and drops, and a veil spread over its rows read as a pane of film)
     const veil = smoothstep(over.sub(0.55), over.add(0.1), wide).mul(sat(share.mul(5))).mul(smoothstep(0.1, 0.7, age)).mul(K.veil)
-      .mul(vSlide.mul(-0.6).add(1));
+      .mul(vSlide.mul(-0.6).add(1)).mul(BOW ? 0 : 1);
     const cover = max(max(body, torn.mul(0.9)), veil);
     // (clear water is seen by what it mirrors and tints)
     const alpha = mix(rope.mul(0.5), cover, white).mul(lasts).mul(K.opacity).toVar();
