@@ -5,22 +5,24 @@
 // standing arm is in one of three states:
 //   stand   on its stand (this module gives it no pose)
 //   out     on its way to the point, or lying at it. It goes out as an octopus arm does, in one movement toward the
-//           point: what stands leans toward it from the base and straightens, its coil kept as it stood, while a
-//           BEND runs out along it from the base to the tip: behind the bend the arm lies on the sea and partly in
-//           it, carried by the water; ahead of it the rest is carried on the bend and comes down into it, the coil
-//           last, opening as the bend reaches it, so that only the end lifts from the water to curl round the
-//           point. Laid, the arm is never still: its end winds in a little too far and eases, now and then lifts
-//           slowly, moves over while it is up and is set down on another place by the point, a slow wave runs
-//           along the rest of it. It follows a point that moves by its end, which keeps up with the finger; each
-//           point of its run follows the one beyond it a little late, round the stand, so the arm trails behind its
-//           own end, swings a little past its line and straightens when the point stops, ploughing the water it
-//           lies in. A point too far to curl round is felt for: the end lifts off the water toward it, sways, and
-//           touches down
+//           point: its coil nods toward it at once, what stands leans toward it from the base and straightens, while
+//           a BEND runs out along it from the base to the tip: behind the bend the arm lies low in the sea, straight
+//           toward the point, carried by the water on the sea's own height; ahead of it the rest is carried on the
+//           bend and comes down into it, the coil last, opening as the bend reaches it, so that only the end lifts
+//           from the water to wind round the point from its near side. Laid, the arm is never still: its end winds
+//           in a little too far and eases, now and then lifts slowly, moves over while it is up and is set down on
+//           another place by the point, a slow wave runs along the rest of it from side to side and another, lower,
+//           now and then takes its back under the sea's crests. It follows a point that moves by its end, which
+//           keeps up with the finger; each point of its run follows the one beyond it a little late, round the
+//           stand, so the arm trails behind its own end, swings a little past its line and straightens when the
+//           point stops, ploughing the water it lies in. A point too far to curl round is felt for: the end lifts
+//           off the water toward it, sways, and touches down
 //   back    gathered in (poses.js gatherPath), from the moment the finger lifts, which is not the reach run
-//           backwards: it rears up from its stand in a round arch, what still lies on the water is drawn in along
-//           its own line, tip last; it is drawn down into the sea a little farther than it stands, so the arch's
-//           far side is a short hook by the time the arch closes into the stand, and it is let out again as its
-//           end winds into the standing coil
+//           backwards: what lay in the sea floats up out of it and the end lifts off the point, then the arm rears
+//           up from its stand in a round arch, what still lies on the water is drawn in along its own line and the
+//           end, taking the shape of the coil it stands with, is carried in at its end; it is drawn down into the sea
+//           a little farther than it stands, and the arch closes into the stand, the coil coming over as one and
+//           settling into its place
 // An arm let go before its bend has come far draws back up the way it bowed; later than that it lands first. An arm
 // asked again while it is gathered in goes out again from where it is.
 //
@@ -28,18 +30,19 @@
 // from ONE number: how far the move has come (0 .. 1). What the path is drawn from (how far the base has turned,
 // where the bend is, how much of the arm is out of the sea, how far what still stands leans toward the point and has
 // straightened) are fixed shares of that number, overlapping. The number
-// itself is not run by a clock: each frame it is advanced as far as moves the arm's fastest joint the distance its
+// itself is not run by a clock: each step it is advanced as far as moves the arm's fastest joint the distance its
 // speed allows, and that speed is what is commanded: up from rest at once at a set push, to a top speed, and shed
-// again over the last of the way so that the arm settles onto its place. So an arm starts in the frame it is asked,
-// never waits between two parts of a move, never snaps through a place where its path turns quickly, and takes the
-// same course at any frame step. The number's own pace may grow only so fast from frame to frame (where a joint's
-// course turns back on itself its straight-line move is short whatever the step, and the step would leap through the
-// turn). Passing from one move into another it was not making is a blend from the pose it had, advanced the same
-// way; a gathering begins from the arm as it lies, at the speed the arm has. A laid arm that follows a moving point
-// is drawn for a plan that goes only as far toward the one asked, each frame, as keeps its fastest joint within an
-// arm's speed.
+// again over the last of the way (judged by the straight way left or by what is left of the move at the pace it has
+// had, the longer) so that the arm settles onto its place. So an arm starts in the step it is asked, never waits
+// between two parts of a move and never snaps through a place where its path turns quickly. The number's own pace may
+// grow only so fast from step to step (where a joint's course turns back on itself its straight-line move is short
+// whatever the step, and the step would leap through the turn). Passing from one move into another it was not making
+// is a blend from the pose it had, advanced the same way; a gathering begins from the arm as it lies, at the speed
+// the arm has. A laid arm that follows a moving point is drawn for a plan that goes only as far toward the one asked,
+// each step, as keeps its fastest joint within an arm's speed. Every step is a sixtieth of a second, whatever the
+// frame step (see the clock, below), so an arm takes the same course at any frame rate.
 //
-//   const reach = makeReach({ arms, poses, opts, random });
+//   const reach = makeReach({ arms, poses, opts, random, seaHeight });   seaHeight(x, z): the sea's height (or none)
 //   reach.update(dt, t, point | null, (j) => arm j stands free, (j) => the pose arm j has without a reach)
 //   reach.pose(j)      the pose arm j takes from its reach this frame, or null when it stands
 //   reach.weight(j)    0 .. 1 how far arm j is from standing (for whoever adds a standing arm's own sway)
@@ -82,7 +85,7 @@ const DEFAULTS = {
   endTop: 300, swing: 3, trail: [7, 9, 12, 16], sway: 0.8, laidTop: 330,
   // the speed asked of an arm's fastest joint on its way out and on its way back: gathered at `push` (m/s2) to at
   // most `top` (m/s), and shed at `brake` (m/s2) over the last of its way, down to `land` (m/s) where it arrives
-  out: { push: 420, top: 230, brake: 210, land: 35 },
+  out: { push: 560, top: 230, brake: 210, land: 35 },
   back: { push: 420, top: 170, brake: 140, land: 10 },
   // the same for a blend from the pose an arm had: there the speed is that of the arm as it is shown, the move it
   // blends into included; `blendMost`: the seconds a blend takes at the most
@@ -96,11 +99,14 @@ const DEFAULTS = {
   // radians the part still standing leans toward the point from its base at the most, and the share of a reach by
   // which it does; the share of its coil's length the bend runs into it over while it opens
   tip: [0.9, 0.5], unroll: 0.3,
+  // radians its coil nods down toward the point beyond the lean, and the share of the reach over which it does: the
+  // first thing that shows from any side, as an animal's light end turns to a thing before its heavy body follows (a
+  // lean toward the camera does not move the arm's top in the picture: it comes nearer as it comes lower)
+  nod: [0.8, 0.03],
   ease: 0.07,                     // the share of a reach over which the arm leaves (or regains) its stand's own pose
   commit: 0.45,                   // let go before the reach has come this far and the arm draws back
   dip: 34,                        // metres more of the arm than stand there that are drawn into the sea on the way back
   coil: [0.86, 1.0],              // over this last part of the gathering the arm settles from the drawn path into its stand
-  soft: 0.12,                     // seconds each bend of a gathered arm lags the drawn pose's round the arch's closing (none before or after)
   flick: 0.04,                    // seconds each bend of an arm on its way out lags the drawn pose's (none at its start and end)
   keep: 1.15,                     // the arm that has the point keeps it unless another's way is shorter by this
   far: 22,                        // metres short of the point at which the end has given up curling for feeling toward it
@@ -108,9 +114,16 @@ const DEFAULTS = {
   // the next (the least, and up to that much more); how fast it moves over while up (1 / seconds); how much higher its
   // curl rears when up (a share of its arch)
   touch: [1.2, 0.25, 0.5], touchGap: [0.8, 2.4], touchMove: 2.2, touchLift: 0.8,
+  // the sea under a lying arm (seaHeight): its height at each of the run's points and at the curl's middle, taken as the
+  // mean over `seaSpan` metres either way along the arm (the wind's short waves then run along its flanks and over its
+  // back instead of lifting it) and followed as a weight on a spring at `seaFollow` (1 / seconds: it rides the swell a
+  // little late, as a heavy body does); `sag`: [the share of its thickness a slow wave of its own lowers its body by at
+  // its deepest, radians a second]: the wave runs along it, mostly shallow, now and then taking its back under the
+  // sea's crests (awash)
+  seaSpan: 9, seaFollow: 2.5, sag: [0.26, 0.45],
 };
 
-export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
+export function makeReach({ arms, poses, opts = {}, random = Math.random, seaHeight = null }) {
   const R = { ...DEFAULTS, ...opts };
   const SC = poses.scale;
   const mk = (j) => ({ first: new Q4(), bends: poses.up[j].bends.map(() => new Q4()), scales: null });
@@ -132,6 +145,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     mixA: mk(j), mixB: mk(j), mixC: mk(j), mixD: mk(j), mixE: mk(j), mixF: mk(j), soft: mk(j), softScales: new Float32Array(arm.n),
     ph: [0, 1, 2, 3, 4, 5].map(() => random() * 6.2832),
     rnd: sequence(1 + Math.floor(random() * 2147483645)),
+    sea: [0, 1, 2, 3, 4, 5, 6].map(() => drawn()), seaNew: true,   // the sea under the run's points, A, the curl, the stand
   } : null));
 
   // ---- the point followed, and where each arm's end is led ---------------------------------------------------------
@@ -259,6 +273,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     a.u = 0; a.v = 0; a.rate = 0; a.owed = 0; a.g = 0; a.J = null; a.key = NaN; a.laidJ = null;
     a.landed = false; a.landT = 0;
     a.open.set(0); a.wind = 1; a.windV = 0; a.dabT = 9; a.wan = [0, 0]; a.wanTo = [0, 0]; a.wanX.set(0); a.wanZ.set(0);
+    a.seaNew = true;
     lead(a, 0);
     if (from) keep(a, from);
   }
@@ -270,9 +285,27 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     a.m = 0; a.mv = 0; a.mrate = 0;
   }
 
-  // The life in an arm's end and along its run. lifeStep moves it on by a frame (`short`: how far short of the point
-  // asked this frame's plan falls); lifeOf gives what endPoints takes for a plan, and moves that plan's run points.
-  function lifeStep(a, dt, short) {
+  // The sea under the run's points, under A, under the curl's middle (the point) and by the stand, each the mean of three heights
+  // along the arm's way, followed as a weight on a spring (an arm that has just begun takes it as it is)
+  const seaMean = (x, z, tx, tz) => {
+    const d = R.seaSpan;
+    return 0.25 * (seaHeight(x - tx * d, z - tz * d) + 2 * seaHeight(x, z) + seaHeight(x + tx * d, z + tz * d));
+  };
+  function seaStep(a, pl, dt) {
+    if (!seaHeight) return;
+    const at = [...pl.pts, pl.A, pl.T, pl.base || pl.pts[0]];
+    for (let i = 0; i < at.length; i++) {
+      const h = seaMean(at[i].x, at[i].z, pl.tx, pl.tz);
+      if (a.seaNew || !(dt > 0)) a.sea[i].set(h); else a.sea[i].to(h, R.seaFollow, dt);
+    }
+    a.seaNew = false;
+  }
+
+  // The life in an arm's end and along its run. lifeStep moves it on by a frame (`pl`: this frame's plan, and how far
+  // short of the point asked it falls); lifeOf gives what endPoints takes for a plan, and moves that plan's run points.
+  function lifeStep(a, dt, pl) {
+    const short = pl.short;
+    seaStep(a, pl, dt);
     a.live = a.landed && a.mode === 'out' ? smooth(a.landT / 0.8) : 0;
     // feeling round the point: now and then its end lifts slowly, moves over a little while it is up, waits, and is
     // set down again on the other place, quicker than it rose: a touch (R.touch: seconds up, held, down). An end
@@ -307,14 +340,18 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
       lift: 24 + 7 * s3,
       sweep: 0.5 * Math.sin(0.7 * t + a.ph[3]) + 0.22 * Math.sin(1.6 * t + a.ph[4]),
       dab: clamp(0.2 + 0.8 * a.touch + near * (0.4 + 0.3 * s1), 0, 1),
+      sea: a.sea[5].x,
     };
-    // the arm's body on the water: a slow wave along it, and it rides the swell a little
+    // the arm's body in the water: on the sea's own height there, a slow wave along it from side to side, and a slow
+    // dip of its own running along it that now and then takes its back under the crests (awash)
     const amp = [1.0, 2.2, 3.0, 2.4];
     for (let i = 0; i < pl.pts.length; i++) {
-      const s = live * amp[i] * Math.sin(0.8 * t - 1.1 * i + a.ph[5]);
+      const s = live * amp[i] * Math.sin(0.8 * t - 1.1 * i + a.ph[5]), d = 0.5 + 0.5 * Math.sin(R.sag[1] * t - 1.3 * i + a.ph[2]);
       pl.pts[i].x -= pl.tz * s; pl.pts[i].z += pl.tx * s;
-      pl.pts[i].y += live * 0.7 * Math.sin(0.62 * t - 0.9 * i + a.ph[2]);
+      pl.pts[i].y += a.sea[i].x - live * R.sag[0] * 2 * (pl.pts[i].r ?? 6) * d * d * d;
     }
+    pl.A.y += a.sea[4].x;
+    if (pl.base) pl.base.y += a.sea[6].x;
     return end;
   }
 
@@ -330,7 +367,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
       const x = clamp((u - R.aim[0]) / (R.aim[1] - R.aim[0]), 0, 1), aim = x * (2 - x), y = clamp(u / R.tip[1], 0, 1);
       const run = clamp((u - R.leave) / (1 - R.leave), 0, 1);
       made = poses.reachPath(j, pl, { aim, bend: (all + 2) * run, out, draw: ramp(u, R.draw[0], R.draw[1]), end,
-        tip: R.tip[0] * y * (2 - y), straight: ramp(u, R.straight[0], R.straight[1]), unroll: R.unroll });
+        tip: R.tip[0] * y * (2 - y), nod: R.nod[0] * smooth(u / R.nod[1]), straight: ramp(u, R.straight[0], R.straight[1]), unroll: R.unroll });
     }
     // (a path drawn with nothing turned yet is the stand to within a metre at the arm's top: the first of the way it
     // is settled out of the stand itself, so that not even that shows)
@@ -346,7 +383,7 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     trail(a, dt);
     let pl = poses.plan(a.j, a.end, a.tr);
     if (a.landed) a.landT += dt;
-    lifeStep(a, dt, pl.short);
+    lifeStep(a, dt, pl);
     let end = lifeOf(a, pl, t), pose;
     if (a.landed) {
       let d = drawOut(a, 1, pl, end, a.mixA), J = jointsOf(arm, d.pose), usedEnd = a.end, usedTr = a.tr;
@@ -439,17 +476,19 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     // (its first step is measured from the arm as it was shown: what the gathering moves is what is seen to move)
     if (!a.J) a.J = a.shown ? a.shown.map((p) => p.clone()) : jointsOf(arm, drawBack(a, a.g, a.mixC));
     const gov = { u: a.g, v: a.v, rate: a.rate, owed: a.owed };
-    const pose = advance(arm, gov, 1, dt, R.back, (g, into) => drawBack(a, g, into), a.J, apart(arm, a.J, standJ[a.j]), a.mixA, a.mixB);
+    // (the way its fastest joint has left: no less than its straight line to the stand, nor than what is left of the
+    // move at the pace a metre took it last: where the coil still winds, the straight line is short and the way long)
+    const togo = Math.max(apart(arm, a.J, standJ[a.j]), a.rate > 0 ? (1 - a.g) / a.rate : 0);
+    const pose = advance(arm, gov, 1, dt, R.back, (g, into) => drawBack(a, g, into), a.J, togo, a.mixA, a.mixB);
     a.J = jointsOf(arm, pose);
     a.g = gov.u; a.v = gov.v; a.rate = gov.rate; a.owed = gov.owed;
-    a.w = 1 - smooth(a.g * 1.15);
+    // (it takes its standing life back over the last quarter of the gathering: laid over a coil still winding in, the
+    // standing arm's sway and breath turned its tight bends and swung its end faster than it was drawn)
+    a.w = 1 - smooth((a.g - 0.75) / 0.25);
     if (a.g >= 1) { a.mode = 'stand'; a.w = 0; }
-    // Round the arch's closing the arm is shown through a short lag, bend by bend. The closing folds the arm back on
-    // itself for a moment, and a bone at the fold may be laid on one side of it in one frame and on the other in the
-    // next: shown so, that is a quick turn of the arm's end, not a jump. The lag comes in as the closing nears and is
-    // gone by the time the arm regains its stand; before that the arm is shown as it is drawn (a lag there would
-    // hold back the gathering's start).
-    return show(a, pose, R.soft * smooth((a.g - 0.28) / 0.12) * (1 - smooth((a.g - 0.86) / 0.12)), dt);
+    // (shown as it is drawn: a lag bend by bend, which once smoothed the arch's closing, swings a coil's end farther
+    // and faster than the arm moves)
+    return show(a, pose, 0, dt);
   }
   // the pose as it is shown: through a lag of `lag` seconds, bend by bend (none: as it is drawn)
   function show(a, pose, lag, dt) {
@@ -495,29 +534,64 @@ export function makeReach({ arms, poses, opts = {}, random = Math.random }) {
     a.shown = pose ? jointsOf(arms[a.j], pose, a.shownJ) : null;
   }
 
+  // ---- the clock --------------------------------------------------------------------------------------------------
+  // Every move is stepped at one fixed step, a sixtieth of a second, whatever the frame step: the finger's place at
+  // each step taken between where it was at the frame before and where it is now. So an arm takes the same course at
+  // any frame rate (a long frame is two or more steps, a short one may be none). What is shown lies between the last
+  // two steps, by how far the frame has come past the earlier of them: always one step behind, at every frame rate.
+  const STEP = 1 / 60;
+  const copyPose = (from, into) => {
+    into.first.copy(from.first);
+    for (let i = 0; i < from.bends.length; i++) into.bends[i].copy(from.bends[i]);
+    if (from.scales) { into.room ??= new Float32Array(from.scales.length); into.room.set(from.scales); into.scales = into.room; } else into.scales = null;
+    return into;
+  };
+  for (const a of A) if (a) { a.was = mk(a.j); a.had = false; a.view = mk(a.j); a.seen = null; }
+  S.acc = 0; S.from = null; S.fromAt = new V3();
+  function tick(dt, t, point, free, poseNow) {
+    if (point) {
+      if (!S.has) { S.at.copy(point); S.vel.set(0, 0, 0); S.finger.copy(point); S.fingerV.set(0, 0, 0); S.has = true; } else follow(point, dt);
+      choose(free);
+    } else { S.lead = -1; S.vel.set(0, 0, 0); S.fingerV.set(0, 0, 0); }
+    let busy = false;
+    for (const a of A) {
+      if (!a) continue;
+      a.had = !!a.pose;
+      if (a.had) copyPose(a.pose, a.was);
+      step(a, dt, t, !!point && a.j === S.lead, poseNow);
+      if (a.mode !== 'stand') busy = true;
+    }
+    if (!point && !busy) S.has = false;
+  }
+  // the pose shown: share k of the way from the arm before the last step to after it (an arm that stood at either
+  // end is taken as it stands now)
+  function seen(a, k, poseNow) {
+    if (!a.pose && !a.had) return null;
+    const stands = poseNow ? poseNow(a.j) : poses.up[a.j];
+    return mixPose(arms[a.j], a.had ? a.was : stands, a.pose || stands, k, a.view);
+  }
+
   return {
     at: S.at, state: S, arms: A, options: R,
     get has() { return S.has; },
     get lead() { return S.lead; },
     update(dt, t, point, free, poseNow = null) {
-      if (point) {
-        if (!S.has) { S.at.copy(point); S.vel.set(0, 0, 0); S.finger.copy(point); S.fingerV.set(0, 0, 0); S.has = true; } else follow(point, dt);
-        choose(free);
-      } else { S.lead = -1; S.vel.set(0, 0, 0); S.fingerV.set(0, 0, 0); }
-      let busy = false;
-      for (const a of A) {
-        if (!a) continue;
-        // (an arm on its way out or back takes a long frame in parts of a sixtieth of a second or so: the step that
-        // moves its fastest joint a given way is found for a short way at a time, so its course does not depend on
-        // how long the frames are)
-        const moving = a.mode === 'back' || (a.mode === 'out' && !a.landed);
-        const n = moving && dt > 1 / 45 ? Math.min(4, Math.ceil(dt * 60)) : 1;
-        for (let i = 1; i <= n; i++) step(a, dt / n, t - dt + (dt * i) / n, !!point && a.j === S.lead, poseNow);
-        if (a.mode !== 'stand') busy = true;
+      if (dt > 0) {
+        const t0 = t - dt;
+        S.acc += dt;
+        for (let n = 0; S.acc >= STEP - 1e-9; n++) {
+          // (a frame of more than a quarter of a second is taken as that: the rest of it is not made up)
+          if (n >= 15) { S.acc = 0; break; }
+          S.acc -= STEP;
+          const ts = t - S.acc, k = Math.min(1, Math.max(0, (ts - t0) / dt));
+          tick(STEP, ts, point ? (S.from ? S.fromAt.lerpVectors(S.from, point, k) : point) : null, free, poseNow);
+        }
+        if (point) S.from = (S.from ??= new V3()).copy(point); else S.from = null;
       }
-      if (!point && !busy) S.has = false;
+      const k = Math.min(1, Math.max(0, S.acc / STEP));
+      for (const a of A) if (a) a.seen = seen(a, k, poseNow);
     },
-    pose: (j) => (A[j] ? A[j].pose : null),
+    pose: (j) => (A[j] ? A[j].seen : null),
     weight: (j) => (A[j] ? A[j].w : 0),
     busy: (j) => !!A[j] && A[j].mode !== 'stand',
     reaching() {

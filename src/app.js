@@ -90,7 +90,7 @@ async function boot() {
     holder.name = 'kraken_holder';
     // the creature file: the lighter copy made from the public one (meshopt geometry, WebP maps) unless the address
     // names another (?creature=<path under the engine's checkout>, e.g. work/bestiary/octopus/octopus.glb)
-    const k = await makeKraken(world, { scale: 450, parent: holder, glb: world.params.get('creature') || '../assets/kraken/octopus.glb' });
+    const k = await makeKraken(world, { scale: 450, parent: holder, glb: world.params.get('creature') || '../assets/kraken/octopus.glb', seaHeight: ocean?.heightAt });
     // posed asleep before anything sees it: its first frame in the scene must not be the file's bind pose
     for (let i = 0; i < 3; i++) k.update(1 / 60, world.t);
     holder.updateMatrixWorld(true);

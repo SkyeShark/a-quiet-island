@@ -164,14 +164,23 @@ export function pen(start, heading, aboral, ds = 0.004) {
     // go on for `length` in the shape another path has from its arc length `from` on (its bends, one after another,
     // from wherever this pen is and however it is turned), with further bending as `curl` takes it. Past the other
     // path's end it goes on with that path's last bend. `amount` (1: as it is; 0: straight) scales its bends.
-    replay(other, from, length, { pitch = null, yaw = null, roll = null, amount = 1 } = {}) {
-      const rel = bendsOf(other), at0 = from / other.ds, g = new Q4();
+    // `also` { path, from, amount }: a second path's bends added to them, as far along that one (two shapes mixed
+    // curvature by curvature: amounts 1 - k and k go from the first shape to the second)
+    replay(other, from, length, { pitch = null, yaw = null, roll = null, amount = 1, also = null } = {}) {
+      const rel = bendsOf(other), at0 = from / other.ds, g = new Q4(), e = new Q4();
+      const rel2 = also ? bendsOf(also.path) : null, at2 = also ? also.from / also.path.ds : 0, h = new Q4();
+      // (a bend taken between two samples' bends, so that a stretch replayed from a little farther along changes by a
+      // little, not a sample's bend at a time)
+      const bendAt = (bends, fi, into) => {
+        const i = Math.max(0, Math.min(bends.length - 1, Math.floor(fi))), w = Math.min(1, Math.max(0, fi - i));
+        return into.copy(bends[i]).slerp(bends[Math.min(bends.length - 1, i + 1)], w);
+      };
       z.crossVectors(x, y);
       f.setFromRotationMatrix(m.makeBasis(x, y, z));
       for (let done = 0; done < length - 1e-12;) {
         const step = Math.min(length - done, ds - past), u = (done + 0.5 * step) / length;
-        const i = Math.max(0, Math.min(rel.length - 1, Math.floor(at0 + (done + 0.5 * step) / other.ds)));
-        g.identity().slerp(rel[i], (amount * 0.5 * step) / other.ds);
+        g.identity().slerp(bendAt(rel, at0 + (done + 0.5 * step) / other.ds - 0.5, e), (amount * 0.5 * step) / other.ds);
+        if (rel2 && also.amount > 0) g.multiply(h.identity().slerp(bendAt(rel2, at2 + (done + 0.5 * step) / also.path.ds - 0.5, e), (also.amount * 0.5 * step) / also.path.ds));
         if (pitch) g.multiply(q.setFromAxisAngle(ZAX, pitch(u) * step * 0.5));
         if (yaw) g.multiply(q.setFromAxisAngle(YAX, yaw(u) * step * 0.5));
         if (roll) g.multiply(q.setFromAxisAngle(X, roll(u) * step * 0.5));
@@ -272,10 +281,12 @@ function bendsOf(path) {
 // samples are no longer evenly spaced along the line: a chain laid on it by chords (layArm) only asks that they are
 // near enough.
 export function reshape(path, from, move, carried = true) {
-  const { P, N, ds } = path, i0 = Math.max(1, Math.min(P.length - 1, Math.ceil(from / ds)));
+  const { P, N, ds } = path, arcs = path.arcs;
+  let i0 = Math.max(1, Math.min(P.length - 1, Math.ceil(from / ds)));
+  if (arcs) { i0 = 1; while (i0 < P.length - 1 && arcs[i0] < from) i0++; }
   const a = new V3(), b = new V3(), q = new Q4();
   a.subVectors(P[i0], P[i0 - 1]).normalize();
-  for (let i = i0; i < P.length; i++) move(i * ds, P[i], N[i]);
+  for (let i = i0; i < P.length; i++) move(arcs ? arcs[i] : i * ds, P[i], N[i]);
   for (let i = i0; i < P.length; i++) {
     if (b.subVectors(P[i], P[i - 1]).lengthSq() < 1e-16) { if (carried) N[i].copy(N[i - 1]); continue; }
     b.normalize();
@@ -296,8 +307,18 @@ export function reshape(path, from, move, carried = true) {
 
 // where a path is at arc length s (into outP, which is returned), and its aboral side there (into outN)
 export function sample(path, s, outP, outN) {
-  const f = Math.min(Math.max(s / path.ds, 0), path.P.length - 1.0001);
-  const i = Math.floor(f), w = f - i;
+  // (a path with `arcs`, each sample's own arc length, has a sample off the even spacing: one that ends a stretch
+  // exactly, with another drawn on from it)
+  let i, w;
+  if (path.arcs) {
+    const A = path.arcs;
+    let lo = 0, hi = Math.min(A.length, path.P.length) - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (A[m] <= s) lo = m; else hi = m; }
+    i = lo; w = Math.min(1, Math.max(0, (s - A[lo]) / Math.max(1e-12, A[hi] - A[lo])));
+  } else {
+    const f = Math.min(Math.max(s / path.ds, 0), path.P.length - 1.0001);
+    i = Math.floor(f); w = f - i;
+  }
   outP.lerpVectors(path.P[i], path.P[i + 1], w);
   if (outN) outN.lerpVectors(path.N[i], path.N[i + 1], w).normalize();
   return outP;
@@ -328,7 +349,7 @@ export function layArm(arm, path, scales = null, deep = null) {
       // their size), looked for no farther along the path than a bone spans round a bend nearly as tight as itself:
       // where the path folds tighter than that the bone takes that much of it and no more, so a fold that tightens
       // never makes the chain skip across it
-      const far = Math.min(s + len * 1.3, path.length), stride = len / 6;
+      const far = Math.min(s + len * 1.3, path.arcs ? path.arcs[path.arcs.length - 1] : path.length), stride = len / 6;
       let lo = s, hi = Math.min(s + stride, far);
       while (hi < far && sample(path, hi, b).distanceTo(cur) < len) { lo = hi; hi = Math.min(hi + stride, far); }
       for (let it = 0; it < 20; it++) {

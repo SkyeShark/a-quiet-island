@@ -91,7 +91,9 @@
 // the rates and times of a reach and of a gathering), sway (how much the standing arms move by themselves: 1), transmit, glowScale, glowRate,
 // glowColor (the photophores at night), wetness ({ lies, dry, run }: when an arm's skin is wet and how it dries; see
 // wetStep), backCell (the height grid's cell, metres), cloudW (the passing clouds' pace),
-// parent (where the group goes; the world's scene when absent).
+// seaHeight ((x, z) => the sea's height at a world point, metres: an arm lying in the sea rides it; the ocean's
+// heightAt. It is asked at a handful of points along the lying arm each frame. Without it the arm lies on the sea's
+// rest level), parent (where the group goes; the world's scene when absent).
 //
 // The skin's photophores (display key `glow`) light only in the dark: whoever directs the piece sets
 // kraken.oct.uniforms.night.value (0 by day .. 1 at night) and the skin lights them by it. Textures stay with the
@@ -280,7 +282,7 @@ export async function makeKraken(world, opts = {}) {
   // one with the shortest way to it; an arm still low in its rise is not free). Every pose of a rise, a reach or a
   // tip is laid along a path drawn for that frame.
   const stirs = makeStirs({ arms, poses, frames, world, lights, random: opts.random });
-  const reach = makeReach({ arms, poses, opts: opts.reach, random: opts.random });
+  const reach = makeReach({ arms, poses, opts: opts.reach, random: opts.random, seaHeight: typeof opts.seaHeight === 'function' ? opts.seaHeight : null });
   const moves = makeMoves({ arms, poses, frames, reach, stirs, hash: (i) => Loco.hash01(i, seed), opts: { sway: opts.sway, leanMax: opts.leanMax, gates: opts.riseGates } });
   let lastT = null, breathAt = 0;
   const _eye = new V3();
